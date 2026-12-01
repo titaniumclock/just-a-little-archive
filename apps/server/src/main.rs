@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
-use patrick_saranghaeyo_online::db::{DbLocation, RankingRepository};
-use patrick_saranghaeyo_online::http::{AppConfig, AppState, build_router};
+use archive_server::db::{DbLocation, RankingRepository};
+use archive_server::http::{AppConfig, AppState, build_router};
 
 #[tokio::main]
 async fn main() {
@@ -19,7 +19,7 @@ async fn main() {
         .and_then(|raw| raw.parse().ok())
         .unwrap_or(3000);
     let db_path = env::var("DB_PATH").unwrap_or_else(|_| "data/rankings.db".to_owned());
-    let public_dir = PathBuf::from(env::var("PUBLIC_DIR").unwrap_or_else(|_| "public".to_owned()));
+    let web_root = PathBuf::from(env::var("WEB_ROOT").unwrap_or_else(|_| ".".to_owned()));
     let cors_origin = env::var("CORS_ORIGIN").ok().filter(|v| !v.is_empty());
 
     let db_location = if db_path == ":memory:" {
@@ -37,7 +37,7 @@ async fn main() {
     };
 
     let config = AppConfig {
-        public_dir,
+        web_root,
         cors_origin,
         score_rate_limit: 20,
         event_rate_limit: 40,
@@ -61,7 +61,7 @@ async fn main() {
         }
     };
 
-    tracing::info!(addr = %bind_addr, "patrick-saranghaeyo-online server started");
+    tracing::info!(addr = %bind_addr, "just-a-little-archive server started");
 
     let serve_result = axum::serve(
         listener,

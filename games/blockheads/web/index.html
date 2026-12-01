@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>블록헤즈 클래식 — just-a-little-archive</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2318181b'/%3E%3Crect x='2' y='2' width='12' height='4' fill='%234ea84f'/%3E%3Crect x='2' y='6' width='12' height='8' fill='%23765031'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/shared/styles.css" />
+</head>
+<body>
+  <div class="page-wrap page-wrap-wide">
+    <nav class="archive-nav" aria-label="아케이드 이동">
+      <a class="nav-brand" href="/">just-a-little-archive</a>
+      <div class="nav-links">
+        <a class="nav-link" href="/">아케이드</a>
+        <a class="nav-link" href="/saranghaeyo">사랑해요~</a>
+        <a class="nav-link" href="/maze">초코미로</a>
+        <a class="nav-link active" href="/blockheads" aria-current="page">블록헤즈</a>
+      </div>
+    </nav>
+
+    <main class="game-stage" aria-label="블록헤즈 클래식 월드">
+      <header class="play-bar">
+        <h1 class="game-title">블록헤즈 클래식</h1>
+        <div class="play-bar-right">
+          <span id="bhTimeMeta" class="stage-tag">1일차 · 낮 06:30 · 온대 숲</span>
+          <span id="bhBackendBadge" class="backend-pill">WASM 로딩...</span>
+          <a class="jump-link" href="#rankings">랭킹</a>
+        </div>
+      </header>
+
+      <div class="stage-viewport">
+        <div class="screen-frame screen-frame-blockheads">
+          <canvas
+            id="bhCanvas"
+            width="800"
+            height="500"
+            class="pixel-canvas"
+            aria-label="블록헤즈 클래식 2.5D wgpu 게임 화면"
+          ></canvas>
+          <div id="bhOverlayMsg" class="bh-overlay-msg">Rust WASM + wgpu 엔진 초기화 중...</div>
+        </div>
+      </div>
+
+      <!-- 5 Classic Survival Stat Bars -->
+      <section class="bh-stats-grid" aria-label="생존 상태">
+        <div class="bh-stat">
+          <div class="bh-stat-head"><span>체력</span><span id="valHealth">100</span></div>
+          <div class="bh-bar"><div id="barHealth" class="bh-fill fill-health" style="width:100%"></div></div>
+        </div>
+        <div class="bh-stat">
+          <div class="bh-stat-head"><span>허기</span><span id="valHunger">96</span></div>
+          <div class="bh-bar"><div id="barHunger" class="bh-fill fill-hunger" style="width:96%"></div></div>
+        </div>
+        <div class="bh-stat">
+          <div class="bh-stat-head"><span>기력</span><span id="valEnergy">98</span></div>
+          <div class="bh-bar"><div id="barEnergy" class="bh-fill fill-energy" style="width:98%"></div></div>
+        </div>
+        <div class="bh-stat">
+          <div class="bh-stat-head"><span>행복</span><span id="valHappiness">85</span></div>
+          <div class="bh-bar"><div id="barHappiness" class="bh-fill fill-happy" style="width:85%"></div></div>
+        </div>
+        <div class="bh-stat">
+          <div class="bh-stat-head"><span>체온</span><span id="valWarmth">78</span></div>
+          <div class="bh-bar"><div id="barWarmth" class="bh-fill fill-warmth" style="width:78%"></div></div>
+        </div>
+      </section>
+
+      <!-- Action Mode & Classic Controls -->
+      <div class="bh-toolbar">
+        <div class="mode-switch" role="tablist" aria-label="탭 모드 선택">
+          <button id="bhModeAction" class="seg-btn active" type="button">행동 · 채굴</button>
+          <button id="bhModePlace" class="seg-btn" type="button">설치 모드</button>
+        </div>
+        <div class="dock-utils">
+          <button id="bhSleepBtn" class="util-btn" type="button">휴식 6×</button>
+          <button id="bhClearQueueBtn" class="util-btn" type="button">큐 비우기 (0)</button>
+          <button id="bhZoomOutBtn" class="util-btn" type="button" aria-label="축소">－</button>
+          <button id="bhZoomInBtn" class="util-btn" type="button" aria-label="확대">＋</button>
+          <button id="bhSoundBtn" class="util-btn" type="button" aria-pressed="true">소리 ON</button>
+          <button id="bhNewWorldBtn" class="util-btn" type="button">새 월드</button>
+        </div>
+      </div>
+
+      <!-- Toast / Guide Strip -->
+      <div class="live-strip">
+        <span id="bhToast" class="latest-ticker">포털·나무·땅을 클릭/탭해 행동 큐를 쌓으세요 (WASD 직접 이동 가능)</span>
+        <span id="bhScoreTag" class="stage-tag">예상 250점</span>
+      </div>
+
+      <!-- Station Crafting Drawer (Portal / Workbench / Campfire / Furnace) -->
+      <section id="bhCraftDrawer" class="bh-craft-drawer hidden" aria-label="제작대">
+        <div class="block-head">
+          <h2 id="bhCraftTitle">작업대</h2>
+          <button id="bhCloseCraftBtn" class="util-btn" type="button">닫기</button>
+        </div>
+        <div id="bhRecipeList" class="bh-recipe-grid"></div>
+      </section>
+
+      <!-- Inventory / Hotbar -->
+      <section class="bh-inventory-panel" aria-label="가방 및 아이템">
+        <div class="bh-inv-head">
+          <span class="stage-tag" id="bhSelectedLabel">선택 아이템: 횃불 (음식은 클릭해 바로 섭취)</span>
+          <span class="stage-tag" id="bhProgressMeta">깊이 0m · 채굴 0</span>
+        </div>
+        <div id="bhInventoryList" class="bh-inv-grid"></div>
+      </section>
+
+      <!-- Survival Score Registration -->
+      <div class="submit-box">
+        <div class="submit-head">
+          <h2>생존 기록 랭킹 등록</h2>
+          <p id="bhSubmitSummary" class="submit-summary">현재 월드 생존 성과를 언제든 서버 랭킹에 등록할 수 있습니다.</p>
+        </div>
+        <form id="bhSubmitForm" class="submit-form">
+          <input
+            id="bhNickInput"
+            class="nick-input"
+            type="text"
+            maxlength="12"
+            placeholder="닉네임 (1~12자)"
+            required
+            autocomplete="off"
+          />
+          <button id="bhSubmitBtn" class="btn primary submit-btn" type="submit">현재 생존 기록 등록</button>
+        </form>
+        <p id="bhSubmitStatus" class="submit-status"></p>
+      </div>
+    </main>
+
+    <section id="rankings" class="community-area" aria-label="블록헤즈 생존 랭킹">
+      <section class="board-block">
+        <div class="block-head">
+          <h2>블록헤즈 클래식 TOP 10</h2>
+          <button id="bhRefreshBtn" class="util-btn" type="button">새로고침</button>
+        </div>
+        <table class="board-table board-table-arcade">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-nick">닉네임</th>
+              <th class="num col-score">점수</th>
+              <th class="col-detail">생존 기록</th>
+            </tr>
+          </thead>
+          <tbody id="bhBoardBody">
+            <tr><td colspan="4" class="empty-note">기록을 불러오는 중...</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </div>
+
+  <script type="module" src="/games/blockheads/blockheads.js"></script>
+</body>
+</html>

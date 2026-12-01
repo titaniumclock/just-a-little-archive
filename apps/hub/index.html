@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>just-a-little-archive</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2318181b'/%3E%3Crect x='3' y='3' width='4' height='4' fill='%23f4c430'/%3E%3Crect x='9' y='3' width='4' height='4' fill='%23c92a42'/%3E%3Crect x='3' y='9' width='4' height='4' fill='%234ea84f'/%3E%3Crect x='9' y='9' width='4' height='4' fill='%233b82f6'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/shared/styles.css" />
+</head>
+<body>
+  <div class="page-wrap page-wrap-hub">
+    <nav class="archive-nav" aria-label="아케이드 이동">
+      <a class="nav-brand" href="/">just-a-little-archive</a>
+      <div class="nav-links">
+        <a class="nav-link active" href="/" aria-current="page">아케이드</a>
+        <a class="nav-link" href="/saranghaeyo">사랑해요~</a>
+        <a class="nav-link" href="/maze">초코미로</a>
+        <a class="nav-link" href="/blockheads">블록헤즈</a>
+      </div>
+    </nav>
+
+    <main class="hub-main" aria-label="게임 선택">
+      <header class="hub-head">
+        <h1 class="game-title">아케이드 보관함</h1>
+        <span id="hubOnline" class="online-indicator offline">
+          <span class="status-dot" aria-hidden="true"></span><span id="hubOnlineText">접속 확인 중...</span>
+        </span>
+      </header>
+
+      <section class="hub-grid" aria-label="플레이 가능한 게임">
+        <a class="game-card" href="/saranghaeyo">
+          <div class="card-thumb-frame">
+            <canvas id="thumbSaranghaeyo" width="160" height="100" class="card-thumb" aria-hidden="true"></canvas>
+          </div>
+          <div class="card-body">
+            <div class="card-title-row">
+              <h2>사랑해요~</h2>
+              <span class="card-tag">8-BIT 리듬</span>
+            </div>
+            <p class="card-desc">초콜릿 방문판매 6집 투어. 4음절 타이밍을 맞춰 문전박대를 피하세요.</p>
+            <div class="card-meta" id="meta-saranghaeyo">기록 불러오는 중...</div>
+          </div>
+        </a>
+
+        <a class="game-card" href="/maze">
+          <div class="card-thumb-frame">
+            <canvas id="thumbMaze" width="160" height="100" class="card-thumb" aria-hidden="true"></canvas>
+          </div>
+          <div class="card-body">
+            <div class="card-title-row">
+              <h2>초코미로</h2>
+              <span class="card-tag">클래식 미로</span>
+            </div>
+            <p class="card-desc">4마리 유령을 피해 닷과 파워 펠릿을 모으는 아케이드 미로 추격전.</p>
+            <div class="card-meta" id="meta-maze">기록 불러오는 중...</div>
+          </div>
+        </a>
+
+        <a class="game-card" href="/blockheads">
+          <div class="card-thumb-frame">
+            <canvas id="thumbBlockheads" width="160" height="100" class="card-thumb" aria-hidden="true"></canvas>
+          </div>
+          <div class="card-body">
+            <div class="card-title-row">
+              <h2>블록헤즈 클래식</h2>
+              <span class="card-tag">WASM · wgpu</span>
+            </div>
+            <p class="card-desc">구형 2.5D 월드, 탭 행동 큐, 포털·작업대·모닥불·침대·용광로 생존기.</p>
+            <div class="card-meta" id="meta-blockheads">기록 불러오는 중...</div>
+          </div>
+        </a>
+      </section>
+
+      <section class="feed-block hub-feed" aria-label="최근 아케이드 소식">
+        <div class="block-head">
+          <h2>최근 아케이드 기록</h2>
+        </div>
+        <ul id="hubTickerList" class="ticker-list">
+          <li class="empty-note">아직 최근 기록이 없습니다. 게임을 플레이해 첫 기록을 남겨보세요!</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/hub/hub.js"></script>
+</body>
+</html>

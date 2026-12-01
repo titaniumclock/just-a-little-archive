@@ -1,0 +1,9 @@
+[package]
+name = "game-maze"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+archive-core = { path = "../../packages/archive-core" }
+serde = { version = "1", features = ["derive"] }

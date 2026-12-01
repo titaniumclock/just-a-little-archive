@@ -5,10 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>사랑해요~ 8-BIT Online</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2318181b'/%3E%3Crect x='3' y='2' width='10' height='12' fill='%236e3b1e'/%3E%3Crect x='3' y='8' width='10' height='6' fill='%23f4c430'/%3E%3Crect x='5' y='4' width='2' height='2' fill='%23995730'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%23995730'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/shared/styles.css" />
 </head>
 <body>
   <div class="page-wrap">
+    <nav class="archive-nav" aria-label="아케이드 이동">
+      <a class="nav-brand" href="/">just-a-little-archive</a>
+      <div class="nav-links">
+        <a class="nav-link" href="/">아케이드</a>
+        <a class="nav-link active" href="/saranghaeyo" aria-current="page">사랑해요~</a>
+        <a class="nav-link" href="/maze">초코미로</a>
+        <a class="nav-link" href="/blockheads">블록헤즈</a>
+      </div>
+    </nav>
+
     <!-- Primary Game Stage (occupies the full opening viewport) -->
     <main class="game-stage" aria-label="게임 화면 및 조작">
       <header class="play-bar">
@@ -145,6 +155,6 @@
   <noscript>
     <p style="text-align:center;padding:12px;font-weight:700;color:#b42318;">JavaScript가 비활성화되어 게임을 실행할 수 없습니다.</p>
   </noscript>
-  <script type="module" src="/game.js" onerror="var el=document.getElementById('stageTag');if(el)el.textContent='게임 스크립트 로드 실패 (브라우저 차단기·네트워크 확인)';"></script>
+  <script type="module" src="/games/saranghaeyo/game.js" onerror="var el=document.getElementById('stageTag');if(el)el.textContent='게임 스크립트 로드 실패 (브라우저 차단기·네트워크 확인)';"></script>
 </body>
 </html>

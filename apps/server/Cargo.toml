@@ -1,0 +1,29 @@
+[package]
+name = "archive-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "just-a-little-archive"
+path = "src/main.rs"
+
+[dependencies]
+archive-core = { path = "../../packages/archive-core" }
+axum = "0.8"
+futures-core = "0.3"
+game-blockheads-core = { path = "../../games/blockheads/core" }
+game-maze = { path = "../../games/maze" }
+game-saranghaeyo = { path = "../../games/saranghaeyo" }
+rusqlite = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "compression-gzip", "compression-br"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

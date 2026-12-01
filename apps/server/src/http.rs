@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use archive_core::{ArcadeGameId, Nickname};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as RoutePath, Query, State};
 use axum::http::header::{CACHE_CONTROL, HeaderName, HeaderValue};
 use axum::http::{Extensions, HeaderMap, Method, StatusCode, Uri};
@@ -14,20 +15,22 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use futures_core::Stream;
+use game_blockheads_core::{BlockheadsRunInput, evaluate_blockheads_run};
+use game_maze::{MazeRunInput, evaluate_maze_run};
+use game_saranghaeyo::{RoundInput, StageId, evaluate_tour};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::services::ServeDir;
 
 use crate::assets::StaticAssets;
 use crate::db::{
-    DbError, GlobalStats, LeaderboardCategory, LeaderboardPeriod, RankedEntry, RankingRepository,
-    StatCounter,
+    ArcadeRankedEntry, DbError, GameSummary, GlobalStats, LeaderboardCategory, LeaderboardPeriod,
+    RankedEntry, RankingRepository, StatCounter,
 };
 use crate::rate_limit::RateLimiter;
 use crate::realtime::{PresenceGuard, RealtimeHub, StreamEvent, TickerEvent, TickerKind};
-use crate::scoring::{Nickname, RoundInput, StageId, evaluate_tour};
 
 const SCORE_BODY_LIMIT: usize = 8 * 1024;
 const EVENT_BODY_LIMIT: usize = 2 * 1024;
@@ -35,16 +38,16 @@ const DEFAULT_LEADERBOARD_LIMIT: usize = 20;
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    pub public_dir: PathBuf,
+    pub web_root: PathBuf,
     pub cors_origin: Option<String>,
     pub score_rate_limit: u32,
     pub event_rate_limit: u32,
 }
 
 impl AppConfig {
-    pub fn with_public_dir(public_dir: PathBuf) -> Self {
+    pub fn with_web_root(web_root: PathBuf) -> Self {
         Self {
-            public_dir,
+            web_root,
             cors_origin: None,
             score_rate_limit: 20,
             event_rate_limit: 40,
@@ -74,6 +77,7 @@ impl AppState {
 pub fn build_router(state: AppState, config: &AppConfig) -> Router {
     let api_router = Router::new()
         .route("/health", get(health_handler))
+        .route("/hub/summary", get(hub_summary_handler))
         .route("/leaderboard", get(leaderboard_handler))
         .route(
             "/scores",
@@ -84,6 +88,18 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
             post(submit_event_handler).layer(DefaultBodyLimit::max(EVENT_BODY_LIMIT)),
         )
         .route("/stream", get(stream_handler))
+        .route(
+            "/arcade/{game_id}/leaderboard",
+            get(arcade_leaderboard_handler),
+        )
+        .route(
+            "/arcade/maze/scores",
+            post(submit_maze_score_handler).layer(DefaultBodyLimit::max(SCORE_BODY_LIMIT)),
+        )
+        .route(
+            "/arcade/blockheads/scores",
+            post(submit_blockheads_score_handler).layer(DefaultBodyLimit::max(SCORE_BODY_LIMIT)),
+        )
         .with_state(state);
 
     let api_router = match config.cors_origin.as_deref() {
@@ -110,36 +126,64 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
 
     let mut router = Router::new().nest("/api", api_router);
 
-    match StaticAssets::load(&config.public_dir) {
+    match StaticAssets::load(&config.web_root) {
         Ok(loaded) => {
             let assets = Arc::new(loaded);
             let static_routes = Router::new()
-                .route("/", get(index_asset_handler))
-                .route("/index.html", get(index_asset_handler))
+                .route("/", get(page_asset_handler))
+                .route("/index.html", get(page_asset_handler))
+                .route("/saranghaeyo", get(page_asset_handler))
+                .route("/games/saranghaeyo", get(page_asset_handler))
+                .route("/maze", get(page_asset_handler))
+                .route("/games/maze", get(page_asset_handler))
+                .route("/blockheads", get(page_asset_handler))
+                .route("/games/blockheads", get(page_asset_handler))
                 .route("/assets/{filename}", get(fingerprinted_asset_handler))
-                .route("/styles.css", get(legacy_asset_handler))
-                .route("/game.js", get(legacy_asset_handler))
-                .route("/audio.js", get(legacy_asset_handler))
-                .route("/renderer.js", get(legacy_asset_handler))
-                .route("/scoring.js", get(legacy_asset_handler))
+                .route("/shared/styles.css", get(legacy_asset_handler))
+                .route("/shared/archive.js", get(legacy_asset_handler))
+                .route("/hub/hub.js", get(legacy_asset_handler))
+                .route("/games/saranghaeyo/game.js", get(legacy_asset_handler))
+                .route("/games/saranghaeyo/audio.js", get(legacy_asset_handler))
+                .route("/games/saranghaeyo/renderer.js", get(legacy_asset_handler))
+                .route("/games/saranghaeyo/scoring.js", get(legacy_asset_handler))
+                .route("/games/maze/maze.js", get(legacy_asset_handler))
+                .route("/games/blockheads/blockheads.js", get(legacy_asset_handler))
+                .route(
+                    "/games/blockheads/pkg/game_blockheads_wasm.js",
+                    get(legacy_asset_handler),
+                )
+                .route(
+                    "/games/blockheads/pkg/game_blockheads_wasm_bg.wasm",
+                    get(legacy_asset_handler),
+                )
                 .with_state(assets);
             router = router.merge(static_routes);
         }
         Err(err) => {
-            tracing::warn!(error = %err, "failed to fingerprint static assets; falling back to ServeDir");
+            tracing::error!(error = %err, web_root = %config.web_root.display(), "failed to load monorepo static assets");
         }
     }
 
     router
-        .fallback_service(ServeDir::new(&config.public_dir))
+        .layer(CompressionLayer::new())
         .layer(middleware::map_response(default_no_cache_header))
 }
 
-async fn index_asset_handler(
+async fn page_asset_handler(
     State(assets): State<Arc<StaticAssets>>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    assets.serve_index(&headers)
+    let key = match uri.path() {
+        "/" | "/index.html" => "hub",
+        "/saranghaeyo" | "/games/saranghaeyo" => "saranghaeyo",
+        "/maze" | "/games/maze" => "maze",
+        "/blockheads" | "/games/blockheads" => "blockheads",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    assets
+        .serve_page(key, &headers)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 async fn fingerprinted_asset_handler(
@@ -179,11 +223,24 @@ struct HealthResponse {
     stats: GlobalStats,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HubSummaryResponse {
+    online_count: usize,
+    games: Vec<GameSummary>,
+    recent_events: Vec<TickerEvent>,
+}
+
 #[derive(Deserialize)]
 struct LeaderboardQuery {
     limit: Option<usize>,
     period: Option<LeaderboardPeriod>,
     category: Option<LeaderboardCategory>,
+}
+
+#[derive(Deserialize)]
+struct ArcadeLeaderboardQuery {
+    limit: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -195,6 +252,13 @@ struct LeaderboardResponse {
     stats: GlobalStats,
     leaderboard: Vec<RankedEntry>,
     recent_events: Vec<TickerEvent>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArcadeLeaderboardResponse {
+    game_id: ArcadeGameId,
+    leaderboard: Vec<ArcadeRankedEntry>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +273,29 @@ struct SubmitScoreResponse {
     entry: RankedEntry,
     stats: GlobalStats,
     leaderboard: Vec<RankedEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitMazeScoreRequest {
+    nickname: String,
+    #[serde(flatten)]
+    run: MazeRunInput,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitBlockheadsScoreRequest {
+    nickname: String,
+    #[serde(flatten)]
+    run: BlockheadsRunInput,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitArcadeScoreResponse {
+    entry: ArcadeRankedEntry,
+    leaderboard: Vec<ArcadeRankedEntry>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -295,6 +382,17 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<HealthResp
     }))
 }
 
+async fn hub_summary_handler(
+    State(state): State<AppState>,
+) -> Result<Json<HubSummaryResponse>, ApiError> {
+    let games = state.repo.get_hub_summary().await?;
+    Ok(Json(HubSummaryResponse {
+        online_count: state.hub.online_count(),
+        games,
+        recent_events: state.hub.recent_ticker(),
+    }))
+}
+
 async fn leaderboard_handler(
     State(state): State<AppState>,
     Query(query): Query<LeaderboardQuery>,
@@ -313,6 +411,19 @@ async fn leaderboard_handler(
         stats,
         leaderboard,
         recent_events: state.hub.recent_ticker(),
+    }))
+}
+
+async fn arcade_leaderboard_handler(
+    State(state): State<AppState>,
+    RoutePath(game_id): RoutePath<ArcadeGameId>,
+    Query(query): Query<ArcadeLeaderboardQuery>,
+) -> Result<Json<ArcadeLeaderboardResponse>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LEADERBOARD_LIMIT);
+    let leaderboard = state.repo.get_arcade_leaderboard(game_id, limit).await?;
+    Ok(Json(ArcadeLeaderboardResponse {
+        game_id,
+        leaderboard,
     }))
 }
 
@@ -357,6 +468,94 @@ async fn submit_score_handler(
             stats,
             leaderboard,
         }),
+    ))
+}
+
+async fn submit_maze_score_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(payload): Json<SubmitMazeScoreRequest>,
+) -> Result<(StatusCode, Json<SubmitArcadeScoreResponse>), ApiError> {
+    let ip = extract_client_ip(&headers, &extensions);
+    if !state.score_limiter.allow(ip) {
+        return Err(ApiError::TooManyRequests(
+            "rate limit exceeded; retry shortly".to_owned(),
+        ));
+    }
+
+    let nickname =
+        Nickname::parse(&payload.nickname).map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let evaluation =
+        evaluate_maze_run(&payload.run).map_err(|err| ApiError::BadRequest(err.to_string()))?;
+
+    let (entry, leaderboard) = state
+        .repo
+        .add_arcade_score(
+            ArcadeGameId::Maze,
+            nickname,
+            evaluation,
+            DEFAULT_LEADERBOARD_LIMIT,
+        )
+        .await?;
+
+    let ticker_msg = format!(
+        "[{}] {}님이 {}점 ({})으로 {}위!",
+        ArcadeGameId::Maze.display_name(),
+        entry.nickname,
+        entry.score,
+        entry.detail,
+        entry.rank,
+    );
+    state.hub.push_ticker(TickerKind::Rank, ticker_msg);
+
+    Ok((
+        StatusCode::CREATED,
+        Json(SubmitArcadeScoreResponse { entry, leaderboard }),
+    ))
+}
+
+async fn submit_blockheads_score_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(payload): Json<SubmitBlockheadsScoreRequest>,
+) -> Result<(StatusCode, Json<SubmitArcadeScoreResponse>), ApiError> {
+    let ip = extract_client_ip(&headers, &extensions);
+    if !state.score_limiter.allow(ip) {
+        return Err(ApiError::TooManyRequests(
+            "rate limit exceeded; retry shortly".to_owned(),
+        ));
+    }
+
+    let nickname =
+        Nickname::parse(&payload.nickname).map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let evaluation = evaluate_blockheads_run(&payload.run)
+        .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+
+    let (entry, leaderboard) = state
+        .repo
+        .add_arcade_score(
+            ArcadeGameId::Blockheads,
+            nickname,
+            evaluation,
+            DEFAULT_LEADERBOARD_LIMIT,
+        )
+        .await?;
+
+    let ticker_msg = format!(
+        "[{}] {}님이 {}점 ({})으로 {}위!",
+        ArcadeGameId::Blockheads.display_name(),
+        entry.nickname,
+        entry.score,
+        entry.detail,
+        entry.rank,
+    );
+    state.hub.push_ticker(TickerKind::Rank, ticker_msg);
+
+    Ok((
+        StatusCode::CREATED,
+        Json(SubmitArcadeScoreResponse { entry, leaderboard }),
     ))
 }
 

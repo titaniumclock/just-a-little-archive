@@ -3,7 +3,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub const TOUR_LENGTH: usize = 6;
-pub const MAX_NICKNAME_CHARS: usize = 12;
 
 const NOTE_PERFECT_POINTS: u32 = 100;
 const NOTE_GOOD_POINTS: u32 = 50;
@@ -81,34 +80,7 @@ impl Grade {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub struct Nickname(String);
-
-impl Nickname {
-    pub fn parse(raw: &str) -> Result<Self, ScoreError> {
-        let normalized = sanitize_nickname_text(raw);
-        if normalized.is_empty() {
-            return Err(ScoreError::EmptyNickname);
-        }
-        Ok(Self(normalized))
-    }
-
-    pub fn parse_or_default(raw: Option<&str>, fallback: &str) -> Self {
-        let Some(input) = raw else {
-            return Self(fallback.to_owned());
-        };
-        let normalized = sanitize_nickname_text(input);
-        if normalized.is_empty() {
-            return Self(fallback.to_owned());
-        }
-        Self(normalized)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+pub use archive_core::{MAX_NICKNAME_CHARS, Nickname, sanitize_nickname_text};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,7 +119,6 @@ pub struct TourEvaluation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScoreError {
-    EmptyNickname,
     WrongRoundCount { expected: usize, actual: usize },
     InvalidStoredGrade(String),
 }
@@ -155,7 +126,6 @@ pub enum ScoreError {
 impl fmt::Display for ScoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyNickname => write!(f, "nickname must contain 1 to 12 non-control characters"),
             Self::WrongRoundCount { expected, actual } => {
                 write!(f, "tour submission must contain exactly {expected} rounds, got {actual}")
             }
@@ -165,29 +135,6 @@ impl fmt::Display for ScoreError {
 }
 
 impl std::error::Error for ScoreError {}
-
-pub fn sanitize_nickname_text(raw: &str) -> String {
-    let mut collapsed = String::with_capacity(raw.len());
-    let mut prev_space = false;
-
-    for ch in raw.chars() {
-        if ch.is_whitespace() {
-            if !prev_space && !collapsed.is_empty() {
-                collapsed.push(' ');
-                prev_space = true;
-            }
-            continue;
-        }
-        if ch.is_control() {
-            continue;
-        }
-        collapsed.push(ch);
-        prev_space = false;
-    }
-
-    let trimmed = collapsed.trim_end();
-    trimmed.chars().take(MAX_NICKNAME_CHARS).collect()
-}
 
 pub fn evaluate_round(round: &RoundInput, prev_perfect_streak: u32) -> RoundEvaluation {
     let mut perfect_notes = 0_u32;
@@ -385,7 +332,7 @@ mod tests {
         let long = Nickname::parse("123456789012345").expect("truncated nickname");
         assert_eq!(long.as_str().chars().count(), 12);
 
-        assert_eq!(Nickname::parse(" \n\t "), Err(ScoreError::EmptyNickname));
+        assert_eq!(Nickname::parse(" \n\t "), Err(archive_core::EmptyNicknameError));
     }
 
     #[test]

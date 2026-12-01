@@ -1,5 +1,6 @@
 target
 data
+games/blockheads/web/pkg
 .git
 .gitignore
 *.db

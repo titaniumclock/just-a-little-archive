@@ -326,6 +326,11 @@ canvas.pixel-canvas:focus-visible {
   color: var(--ink-muted);
 }
 
+.live-strip .stage-tag {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .online-indicator {
   flex: 0 0 auto;
   display: inline-flex;
@@ -686,6 +691,494 @@ canvas.pixel-canvas:focus-visible {
   }
 
   .btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* =========================================================================
+   ARCHIVE NAVIGATION & MULTI-GAME HUB (design-rules calm daylight stone)
+   ========================================================================= */
+.page-wrap-hub {
+  max-width: 920px;
+}
+
+.page-wrap-wide {
+  max-width: 860px;
+}
+
+.archive-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.nav-brand {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-decoration: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-link.active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+@media (hover: hover) {
+  .nav-link:not(.active):hover {
+    background: var(--surface-soft);
+    color: var(--ink);
+  }
+}
+
+.nav-link:focus:not(:focus-visible),
+.nav-brand:focus:not(:focus-visible),
+.game-card:focus:not(:focus-visible),
+.dpad-btn:focus:not(:focus-visible),
+.bh-inv-slot:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.nav-link:focus-visible,
+.nav-brand:focus-visible,
+.game-card:focus-visible,
+.dpad-btn:focus-visible,
+.bh-inv-slot:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.hub-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.hub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.hub-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.game-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: 0 4px 16px rgba(24, 24, 27, 0.05);
+  transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) {
+  .game-card:hover {
+    transform: translateY(-2px);
+    border-color: #bfb9ad;
+    box-shadow: 0 10px 24px rgba(24, 24, 27, 0.09);
+  }
+}
+
+.card-thumb-frame {
+  background: var(--bezel);
+  padding: 8px;
+}
+
+canvas.card-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  flex: 1 1 auto;
+}
+
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-title-row h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.card-tag {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.card-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  word-break: keep-all;
+}
+
+.card-meta {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #ece9e2;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* =========================================================================
+   CHOCO MAZE (PAC-MAN STYLE) CONTROLS & VIEWPORT
+   ========================================================================= */
+.screen-frame-square {
+  aspect-ratio: 1 / 1;
+  max-height: 540px;
+  margin: 0 auto;
+}
+
+.maze-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.maze-controls-row .btn.primary {
+  flex: 1 1 220px;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(2, 42px);
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.dpad-btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.dpad-btn:active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.dpad-up { grid-column: 2; grid-row: 1; }
+.dpad-left { grid-column: 1; grid-row: 2; }
+.dpad-down { grid-column: 2; grid-row: 2; }
+.dpad-right { grid-column: 3; grid-row: 2; }
+
+.board-table-arcade .col-detail {
+  width: 44%;
+}
+
+.col-detail-cell {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =========================================================================
+   BLOCKHEADS CLASSIC (WASM + wgpu) HUD, STATS, CRAFTING & INVENTORY
+   ========================================================================= */
+.screen-frame-blockheads {
+  aspect-ratio: 16 / 10;
+}
+
+.backend-pill {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.bh-overlay-msg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  text-align: center;
+  background: rgba(24, 24, 27, 0.78);
+  color: #f4f2ee;
+  font-weight: 700;
+  font-size: 0.94rem;
+}
+
+.bh-overlay-msg.hidden {
+  display: none;
+}
+
+.bh-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bh-stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 9px;
+}
+
+.bh-stat-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  margin-bottom: 5px;
+}
+
+.bh-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+
+.bh-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+.fill-health { background: #c92a42; }
+.fill-hunger { background: #b45309; }
+.fill-energy { background: #1d4ed8; }
+.fill-happy { background: #157347; }
+.fill-warmth { background: #c2410c; }
+
+.bh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.bh-craft-drawer,
+.bh-inventory-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.bh-craft-drawer.hidden {
+  display: none;
+}
+
+.bh-recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bh-recipe-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid #e6e2d8;
+}
+
+.bh-recipe-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bh-recipe-info strong {
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.bh-recipe-ing {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.bh-craft-btn {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 12px;
+}
+
+.bh-craft-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bh-inv-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.bh-inv-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bh-inv-slot {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bh-inv-slot.active {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
+.bh-inv-slot.edible {
+  border-color: #157347;
+}
+
+.bh-inv-qty {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+@media (max-width: 760px) {
+  .hub-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bh-stats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bh-recipe-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .screen-frame-blockheads {
+    aspect-ratio: 4 / 3;
+  }
+
+  .maze-controls-row {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-card,
+  .nav-link,
+  .bh-fill {
+    transition: none;
+  }
+
+  .game-card:hover {
     transform: none;
   }
 }

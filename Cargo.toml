@@ -1,21 +1,28 @@
-[package]
-name = "patrick-saranghaeyo-online"
-version = "0.2.0"
+[workspace]
+resolver = "2"
+members = [
+    "packages/archive-core",
+    "apps/server",
+    "games/saranghaeyo",
+    "games/maze",
+    "games/blockheads/core",
+    "games/blockheads/wasm",
+]
+default-members = [
+    "packages/archive-core",
+    "apps/server",
+    "games/saranghaeyo",
+    "games/maze",
+    "games/blockheads/core",
+]
+
+[workspace.package]
+version = "0.4.0"
 edition = "2024"
-description = "8-bit Famicom retro rhythm game backend in Rust with SQLite rankings and SSE live feed"
+license = "MIT"
 
-[dependencies]
-axum = { version = "0.8", features = ["json"] }
-futures-core = "0.3"
-rusqlite = "0.35"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-tower-http = { version = "0.6", features = ["fs", "cors"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-[dev-dependencies]
-http-body-util = "0.1"
-tower = { version = "0.5", features = ["util"] }
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

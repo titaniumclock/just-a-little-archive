@@ -1,29 +1,57 @@
-# 사랑해요~ ★ 8-BIT Online (Rust + Docker)
+# just-a-little-archive
 
-뚱이가 비키니시티의 다양한 집을 돌아다니며 4박자 리듬(`사 - 랑 - 해 - 요~`)으로 노래를 부르고, 문전박대를 당하거나 드물게 초콜릿을 판매하는 8-bit 패미컴 감성의 온라인 웹 게임입니다.
+Rust Workspace 모노레포 기반의 웹 미니게임 아케이드입니다. 단일 Rust (`axum` + `rusqlite`) 바이너리와 단일 SQLite DB로 아케이드 허브 및 게임별 리더보드를 제공하고, **블록헤즈 클래식**은 Rust + `wgpu` (WebGPU 우선 / WebGL2 자동 폴백, 단일 WGSL 셰이더) WASM 엔진으로 구동됩니다.
 
-## 아키텍처
-- **프론트엔드 (`public/`)**: WASM 없이 순수 HTML5 Canvas(`256x192` 픽셀 렌더러) + Web Audio API 8-bit 칩튠 합성기 + 실시간 SSE 클라이언트
-- **백엔드 (`src/`)**: Rust (`axum` + `tokio` + `rusqlite` + `tower-http`) 단일 바이너리
-  - `src/scoring.rs`: 6집 투어 점수·등급·초콜릿 판매 자격 검증의 단일 권위
-  - `src/db.rs`: SQLite WAL 영속 랭킹·통계 저장소 (`spawn_blocking` 격리)
-  - `src/realtime.rs`: `broadcast` 채널 + RAII `PresenceGuard` 기반 실시간 SSE 허브
-  - `src/rate_limit.rs`: IP별 요청 속도 제한
-  - `src/assets.rs`: 내용 해시 기반 정적 자산 핑거프린팅(`/assets/*.<hash>.*` `immutable` 캐시 + HTML `ETag`/`304`)
-  - `src/http.rs`: REST API(`/api/health`, `/api/leaderboard?period=all|daily|weekly&category=score|chocolates`, `/api/scores`, `/api/events`), SSE(`/api/stream`, `X-Accel-Buffering: no`), 정적 파일 서빙
+## 모노레포 구조
 
-## 로컬 실행 및 테스트
-```bash
-cargo test
-cargo run --release
+```text
+just-a-little-archive/
+├── Cargo.toml                  # Cargo Workspace 루트
+├── Dockerfile                  # ARM64 (OCI A1 Ampere) / x86_64 멀티스테이지 빌드
+├── packages/
+│   ├── archive-core/           # 공통 도메인 타입 (Nickname, ArcadeGameId, ArcadeEvaluation)
+│   └── web-shared/             # 공통 CSS (design-rules) 및 안전 스토리지·리더보드 유틸
+├── apps/
+│   ├── server/                 # 공통 HTTP · SQLite · SSE · 지문 캐싱 · gzip/br 서버
+│   └── hub/                    # 아케이드 허브 프론트엔드 (/)
+└── games/
+    ├── saranghaeyo/            # 「사랑해요~」 8-bit 방문판매 리듬 게임 (/saranghaeyo)
+    ├── maze/                   # 「초코미로」 팩맨 스타일 아케이드 미로 (/maze)
+    └── blockheads/             # 「블록헤즈 클래식」 (/blockheads)
+        ├── core/               # 순수 Rust 구형 월드 · 2D 광원 BFS · A* · 생존/제작 · 채점
+        ├── wasm/               # wgpu (WebGPU + WebGL2) 2.5D 렌더러 + wasm-bindgen
+        └── web/                # 얇은 브라우저 셸 · 클래식 HUD · 제작대 · 오디오
 ```
-환경변수: `HOST` (기본 `0.0.0.0`), `PORT` (기본 `3000`), `DB_PATH` (기본 `data/rankings.db`), `PUBLIC_DIR` (기본 `public`), `CORS_ORIGIN` (선택).
 
-## Docker 배포
-1. Docker Compose로 실행하려면 `docker-compose.yml`을 사용합니다.
-   ```bash
-   cp .env.example .env
-   docker compose up -d --build
-   ```
-2. 단일 `Dockerfile`로 배포할 경우 호스트 영속 볼륨을 컨테이너의 `/app/data`에 마운트하고 `DB_PATH=/app/data/rankings.db`를 유지합니다.
-3. 헬스체크 경로는 `GET /api/health`이며, `/api/stream`은 리버스 프록시(Nginx/Traefik 등) 버퍼링 방지 헤더(`X-Accel-Buffering: no`)를 기본 포함합니다.
+## 포함된 게임
+
+1. **사랑해요~ (`/saranghaeyo`)**: 8-bit 초콜릿 방문판매 리듬 게임 (9개 정규 스테이지 + 희귀 초콜릿 광팬, 6집 투어 일간/주간/초콜릿 랭킹, SSE 실시간 속보).
+2. **초코미로 (`/maze`)**: 대칭 터널 랩어라운드 미로, 4종 AI 유령, 파워 펠릿 콤보, 보너스 과일, 키보드 + 모바일 스와이프·D-패드, 서버 재계산 랭킹.
+3. **블록헤즈 클래식 (`/blockheads`)**: 초기 *The Blockheads* (v1.0–v1.5) 감성의 구형 2.5D 월드, 탭/클릭 행동 큐 + A\* 자동 경로탐색, 5대 생존 스탯(체력·허기·기력·행복·체온), 포털·작업대·모닥불·침대(6배속 수면)·용광로 제작 트리, 도도새·사막 전갈·동굴 트롤, 실시간 2D 광원 BFS, Rust + `wgpu` WASM 렌더링.
+
+## 로컬 빌드 및 실행
+
+```bash
+# 1. WASM 타깃 & wasm-bindgen-cli (최초 1회)
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+# 2. 블록헤즈 WASM 빌드
+cargo build -p game-blockheads-wasm --target wasm32-unknown-unknown --release
+wasm-bindgen --target web --no-typescript \
+  --out-dir games/blockheads/web/pkg \
+  target/wasm32-unknown-unknown/release/game_blockheads_wasm.wasm
+
+# 3. 전체 테스트 & 서버 실행
+cargo test
+cargo run -p archive-server
+```
+
+## 주요 API
+
+- `GET /api/health` — 서버 헬스 및 전역 통계
+- `GET /api/hub/summary` — 허브용 게임별 1위·기록 수·최근 소식
+- `GET /api/leaderboard` / `POST /api/scores` / `POST /api/events` / `GET /api/stream` — 「사랑해요~」 랭킹·속보·SSE
+- `GET /api/arcade/{maze|blockheads}/leaderboard` — 아케이드 게임별 TOP 랭킹
+- `POST /api/arcade/maze/scores` — 초코미로 서버 재계산 점수 등록
+- `POST /api/arcade/blockheads/scores` — 블록헤즈 클래식 생존 기록 등록

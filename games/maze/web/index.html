@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>초코미로 — just-a-little-archive</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230f172a'/%3E%3Ccircle cx='8' cy='8' r='5' fill='%23facc15'/%3E%3Cpolygon points='8,8 14,4 14,12' fill='%230f172a'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/shared/styles.css" />
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="archive-nav" aria-label="아케이드 이동">
+      <a class="nav-brand" href="/">just-a-little-archive</a>
+      <div class="nav-links">
+        <a class="nav-link" href="/">아케이드</a>
+        <a class="nav-link" href="/saranghaeyo">사랑해요~</a>
+        <a class="nav-link active" href="/maze" aria-current="page">초코미로</a>
+        <a class="nav-link" href="/blockheads">블록헤즈</a>
+      </div>
+    </nav>
+
+    <main class="game-stage" aria-label="초코미로 게임 화면">
+      <header class="play-bar">
+        <h1 class="game-title">초코미로</h1>
+        <div class="play-bar-right">
+          <span id="mazeHud" class="stage-tag">STAGE 1 · 0점 · ♥♥♥</span>
+          <a class="jump-link" href="#rankings">랭킹</a>
+        </div>
+      </header>
+
+      <div class="stage-viewport">
+        <div class="screen-frame screen-frame-square">
+          <canvas
+            id="mazeCanvas"
+            width="420"
+            height="420"
+            class="pixel-canvas"
+            aria-label="초코미로 클래식 팩맨 아케이드 화면"
+          ></canvas>
+        </div>
+      </div>
+
+      <div class="action-dock">
+        <div class="maze-controls-row">
+          <button id="mazeStartBtn" class="btn primary" type="button">시작하기 [SPACE]</button>
+          <div class="dpad" role="group" aria-label="방향 조작 패드">
+            <button class="dpad-btn dpad-up" type="button" data-dir="up" aria-label="위로">▲</button>
+            <button class="dpad-btn dpad-left" type="button" data-dir="left" aria-label="왼쪽">◀</button>
+            <button class="dpad-btn dpad-down" type="button" data-dir="down" aria-label="아래로">▼</button>
+            <button class="dpad-btn dpad-right" type="button" data-dir="right" aria-label="오른쪽">▶</button>
+          </div>
+        </div>
+        <div class="dock-meta">
+          <span id="mazeStatus" class="stage-tag">방향키 / WASD / 스와이프로 이동</span>
+          <div class="dock-utils">
+            <button id="mazeRestartBtn" class="util-btn" type="button">다시 시작</button>
+            <button id="mazeSoundBtn" class="util-btn" type="button" aria-pressed="true">소리 ON</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="mazeSubmitBox" class="submit-box hidden">
+        <div class="submit-head">
+          <h2>게임 종료 — 초코미로 랭킹 등록</h2>
+          <p id="mazeSubmitSummary" class="submit-summary"></p>
+        </div>
+        <form id="mazeSubmitForm" class="submit-form">
+          <input
+            id="mazeNickInput"
+            class="nick-input"
+            type="text"
+            maxlength="12"
+            placeholder="닉네임 (1~12자)"
+            required
+            autocomplete="off"
+          />
+          <button id="mazeSubmitBtn" class="btn primary submit-btn" type="submit">랭킹 등록</button>
+        </form>
+        <p id="mazeSubmitStatus" class="submit-status"></p>
+      </div>
+    </main>
+
+    <section id="rankings" class="community-area" aria-label="초코미로 랭킹">
+      <section class="board-block">
+        <div class="block-head">
+          <h2>초코미로 TOP 10</h2>
+          <button id="mazeRefreshBtn" class="util-btn" type="button">새로고침</button>
+        </div>
+        <table class="board-table board-table-arcade">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-nick">닉네임</th>
+              <th class="num col-score">점수</th>
+              <th class="col-detail">기록 상세</th>
+            </tr>
+          </thead>
+          <tbody id="mazeBoardBody">
+            <tr><td colspan="4" class="empty-note">기록을 불러오는 중...</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </div>
+
+  <script type="module" src="/games/maze/maze.js"></script>
+</body>
+</html>
