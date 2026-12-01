@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::scoring::{Grade, Nickname, ScoreError, TourEvaluation};
 
@@ -12,6 +12,23 @@ use crate::scoring::{Grade, Nickname, ScoreError, TourEvaluation};
 pub enum DbLocation {
     InMemory,
     File(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaderboardPeriod {
+    #[default]
+    All,
+    Daily,
+    Weekly,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaderboardCategory {
+    #[default]
+    Score,
+    Chocolates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +159,12 @@ impl RankingRepository {
             CREATE INDEX IF NOT EXISTS idx_scores_rank
                 ON scores (score DESC, chocolates_sold DESC, id ASC);
 
+            CREATE INDEX IF NOT EXISTS idx_scores_choco
+                ON scores (chocolates_sold DESC, score DESC, id ASC);
+
+            CREATE INDEX IF NOT EXISTS idx_scores_created_at
+                ON scores (created_at DESC);
+
             CREATE TABLE IF NOT EXISTS global_stats (
                 key TEXT PRIMARY KEY,
                 value INTEGER NOT NULL DEFAULT 0
@@ -218,7 +241,12 @@ impl RankingRepository {
             };
 
             let stats = read_global_stats(&guard)?;
-            let leaderboard = read_top_scores(&guard, leaderboard_limit)?;
+            let leaderboard = read_top_scores(
+                &guard,
+                leaderboard_limit,
+                LeaderboardPeriod::All,
+                LeaderboardCategory::Score,
+            )?;
             Ok((entry, stats, leaderboard))
         })
         .await?
@@ -245,10 +273,24 @@ impl RankingRepository {
         &self,
         limit: usize,
     ) -> Result<(Vec<RankedEntry>, GlobalStats), DbError> {
+        self.get_filtered_leaderboard_and_stats(
+            limit,
+            LeaderboardPeriod::All,
+            LeaderboardCategory::Score,
+        )
+        .await
+    }
+
+    pub async fn get_filtered_leaderboard_and_stats(
+        &self,
+        limit: usize,
+        period: LeaderboardPeriod,
+        category: LeaderboardCategory,
+    ) -> Result<(Vec<RankedEntry>, GlobalStats), DbError> {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let guard = conn.lock().map_err(|_| DbError::LockPoisoned)?;
-            let leaderboard = read_top_scores(&guard, limit)?;
+            let leaderboard = read_top_scores(&guard, limit, period, category)?;
             let stats = read_global_stats(&guard)?;
             Ok((leaderboard, stats))
         })
@@ -275,15 +317,65 @@ impl RankingRepository {
     }
 }
 
-fn read_top_scores(conn: &Connection, limit: usize) -> Result<Vec<RankedEntry>, DbError> {
+fn read_top_scores(
+    conn: &Connection,
+    limit: usize,
+    period: LeaderboardPeriod,
+    category: LeaderboardCategory,
+) -> Result<Vec<RankedEntry>, DbError> {
     let clamped = limit.clamp(1, 50) as i64;
-    let mut stmt = conn.prepare(
-        "SELECT id, nickname, score, chocolates_sold, slammed_count,
-                perfect_houses, max_streak, grade, created_at
-         FROM scores
-         ORDER BY score DESC, chocolates_sold DESC, id ASC
-         LIMIT ?1",
-    )?;
+    // Period boundaries use KST (UTC+9) calendar midnight converted back to UTC ISO-8601
+    // so created_at index ordering matches lexicographical string comparison.
+    let sql = match (period, category) {
+        (LeaderboardPeriod::All, LeaderboardCategory::Score) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             ORDER BY score DESC, chocolates_sold DESC, id ASC
+             LIMIT ?1"
+        }
+        (LeaderboardPeriod::All, LeaderboardCategory::Chocolates) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             ORDER BY chocolates_sold DESC, score DESC, id ASC
+             LIMIT ?1"
+        }
+        (LeaderboardPeriod::Daily, LeaderboardCategory::Score) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+9 hours', 'start of day', '-9 hours')
+             ORDER BY score DESC, chocolates_sold DESC, id ASC
+             LIMIT ?1"
+        }
+        (LeaderboardPeriod::Daily, LeaderboardCategory::Chocolates) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+9 hours', 'start of day', '-9 hours')
+             ORDER BY chocolates_sold DESC, score DESC, id ASC
+             LIMIT ?1"
+        }
+        (LeaderboardPeriod::Weekly, LeaderboardCategory::Score) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+9 hours', 'start of day', '-6 days', '-9 hours')
+             ORDER BY score DESC, chocolates_sold DESC, id ASC
+             LIMIT ?1"
+        }
+        (LeaderboardPeriod::Weekly, LeaderboardCategory::Chocolates) => {
+            "SELECT id, nickname, score, chocolates_sold, slammed_count,
+                    perfect_houses, max_streak, grade, created_at
+             FROM scores
+             WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+9 hours', 'start of day', '-6 days', '-9 hours')
+             ORDER BY chocolates_sold DESC, score DESC, id ASC
+             LIMIT ?1"
+        }
+    };
+
+    let mut stmt = conn.prepare(sql)?;
 
     let rows = stmt.query_map(params![clamped], |row| {
         Ok((
@@ -352,4 +444,77 @@ fn read_global_stats(conn: &Connection) -> Result<GlobalStats, DbError> {
     stats.total_ranked_entries = ranked_count.max(0) as u64;
 
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn leaderboard_filters_by_period_and_category() {
+        let repo = RankingRepository::open(DbLocation::InMemory).expect("in-memory sqlite");
+
+        {
+            let conn = repo.conn.lock().expect("db lock");
+            // 1. Today high score, 1 chocolate
+            conn.execute(
+                "INSERT INTO scores (nickname, score, chocolates_sold, slammed_count, perfect_houses, max_streak, grade, created_at)
+                 VALUES ('오늘점수왕', 4350, 1, 5, 6, 6, 'S', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                [],
+            )
+            .expect("insert today score");
+            // 2. Today lower score, 3 chocolates
+            conn.execute(
+                "INSERT INTO scores (nickname, score, chocolates_sold, slammed_count, perfect_houses, max_streak, grade, created_at)
+                 VALUES ('오늘초코왕', 3900, 3, 3, 4, 4, 'S', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                [],
+            )
+            .expect("insert today choco");
+            // 3. 3 days ago (in weekly, excluded from daily)
+            conn.execute(
+                "INSERT INTO scores (nickname, score, chocolates_sold, slammed_count, perfect_houses, max_streak, grade, created_at)
+                 VALUES ('주간고수', 4650, 2, 4, 6, 6, 'S', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'))",
+                [],
+            )
+            .expect("insert weekly score");
+            // 4. 20 days ago (only in all-time)
+            conn.execute(
+                "INSERT INTO scores (nickname, score, chocolates_sold, slammed_count, perfect_houses, max_streak, grade, created_at)
+                 VALUES ('전설의뚱이', 4950, 4, 2, 6, 6, 'S', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-20 days'))",
+                [],
+            )
+            .expect("insert old score");
+        }
+
+        let (daily_score, _) = repo
+            .get_filtered_leaderboard_and_stats(10, LeaderboardPeriod::Daily, LeaderboardCategory::Score)
+            .await
+            .expect("daily score");
+        let daily_names: Vec<&str> = daily_score.iter().map(|e| e.nickname.as_str()).collect();
+        assert_eq!(daily_names, vec!["오늘점수왕", "오늘초코왕"]);
+
+        let (daily_choco, _) = repo
+            .get_filtered_leaderboard_and_stats(10, LeaderboardPeriod::Daily, LeaderboardCategory::Chocolates)
+            .await
+            .expect("daily choco");
+        let daily_choco_names: Vec<&str> = daily_choco.iter().map(|e| e.nickname.as_str()).collect();
+        assert_eq!(daily_choco_names, vec!["오늘초코왕", "오늘점수왕"]);
+
+        let (weekly_score, _) = repo
+            .get_filtered_leaderboard_and_stats(10, LeaderboardPeriod::Weekly, LeaderboardCategory::Score)
+            .await
+            .expect("weekly score");
+        let weekly_names: Vec<&str> = weekly_score.iter().map(|e| e.nickname.as_str()).collect();
+        assert_eq!(weekly_names, vec!["주간고수", "오늘점수왕", "오늘초코왕"]);
+
+        let (all_choco, _) = repo
+            .get_filtered_leaderboard_and_stats(10, LeaderboardPeriod::All, LeaderboardCategory::Chocolates)
+            .await
+            .expect("all choco");
+        let all_choco_names: Vec<&str> = all_choco.iter().map(|e| e.nickname.as_str()).collect();
+        assert_eq!(
+            all_choco_names,
+            vec!["전설의뚱이", "오늘초코왕", "주간고수", "오늘점수왕"]
+        );
+    }
 }

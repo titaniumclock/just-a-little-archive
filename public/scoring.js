@@ -15,6 +15,9 @@ export const VALID_STAGE_IDS = new Set([
   'anchor_gym',
   'ship_spooky',
   'choco_fan',
+  'krusty_krab',
+  'sandys_dome',
+  'chum_bucket',
 ]);
 
 export const SCORE_RULES = Object.freeze({

@@ -416,6 +416,65 @@ canvas.pixel-canvas {
   color: var(--ink);
 }
 
+.board-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.filter-group {
+  display: inline-flex;
+  border: 1.5px solid var(--rule-strong);
+  background: var(--surface);
+}
+
+.filter-btn {
+  appearance: none;
+  border: none;
+  border-right: 1.5px solid var(--rule-strong);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  min-height: 30px;
+  padding: 4px 9px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.filter-btn:last-child {
+  border-right: none;
+}
+
+.filter-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.filter-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .filter-btn:hover:not(.active) {
+    background: var(--surface-recessed);
+  }
+}
+
+.filter-btn.active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
 .board-table {
   width: 100%;
   border-collapse: collapse;

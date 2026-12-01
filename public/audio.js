@@ -60,7 +60,11 @@ export class ChiptuneAudio {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    const isMetal = houseStyle === 'submarine' || houseStyle === 'anchor';
+    const isMetal =
+      houseStyle === 'submarine' ||
+      houseStyle === 'anchor' ||
+      houseStyle === 'bucket' ||
+      houseStyle === 'treedome';
     const isStone = houseStyle === 'moai';
     const startFreq = isMetal ? 230 : isStone ? 120 : 170;
     const endFreq = isMetal ? 110 : isStone ? 52 : 70;

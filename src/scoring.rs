@@ -21,6 +21,9 @@ pub enum StageId {
     AnchorGym,
     ShipSpooky,
     ChocoFan,
+    KrustyKrab,
+    SandysDome,
+    ChumBucket,
 }
 
 impl StageId {
@@ -33,6 +36,9 @@ impl StageId {
             Self::AnchorGym => "강철 닻 하우스",
             Self::ShipSpooky => "유령 난파선",
             Self::ChocoFan => "초콜릿 광팬의 집",
+            Self::KrustyKrab => "집게리아 뒷문",
+            Self::SandysDome => "유리 돔 하우스",
+            Self::ChumBucket => "미끼 식당",
         }
     }
 }
@@ -380,5 +386,39 @@ mod tests {
         assert_eq!(long.as_str().chars().count(), 12);
 
         assert_eq!(Nickname::parse(" \n\t "), Err(ScoreError::EmptyNickname));
+    }
+
+    #[test]
+    fn phase6_stages_require_perfect_round_to_sell_chocolate() {
+        let new_stages = [
+            (StageId::KrustyKrab, "집게리아 뒷문"),
+            (StageId::SandysDome, "유리 돔 하우스"),
+            (StageId::ChumBucket, "미끼 식당"),
+        ];
+
+        for (stage_id, expected_name) in new_stages {
+            assert_eq!(stage_id.display_house_name(), expected_name);
+
+            let good_round = RoundInput {
+                stage_id,
+                notes: [
+                    NoteGrade::Perfect,
+                    NoteGrade::Good,
+                    NoteGrade::Perfect,
+                    NoteGrade::Perfect,
+                ],
+                sold_chocolate: true,
+            };
+            assert_eq!(evaluate_round(&good_round, 0).outcome, RoundOutcome::Slammed);
+
+            let perfect_round = RoundInput {
+                stage_id,
+                notes: [NoteGrade::Perfect; 4],
+                sold_chocolate: true,
+            };
+            let res = evaluate_round(&perfect_round, 0);
+            assert_eq!(res.outcome, RoundOutcome::Sold);
+            assert_eq!(res.round_score, 850);
+        }
     }
 }

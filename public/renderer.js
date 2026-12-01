@@ -142,6 +142,14 @@ export function createRenderer(canvas, STATE) {
       px(x - 10, y + 26, 6, 5, nb.body);
       px(x - 2, y + 26, 6, 6, nb.body);
       px(x + 6, y + 26, 4, 4, nb.body);
+    } else if (nb.accessory === 'cyclops') {
+      px(x - 6, y - 8, 12, 26, nb.body);
+      px(x - 5, y - 10, 10, 4, nb.body);
+      px(x + 3, y - 6, 3, 22, nb.shade);
+      px(x - 5, y - 20, 2, 11, nb.fin);
+      px(x + 3, y - 20, 2, 11, nb.fin);
+      px(x - 7, y - 22, 2, 3, nb.fin);
+      px(x + 5, y - 22, 2, 3, nb.fin);
     } else {
       px(x - 10, y + 6, 20, 26, nb.shirt);
       px(x - 10, y + 6, 20, 2, '#1e2436');
@@ -149,15 +157,25 @@ export function createRenderer(canvas, STATE) {
         px(x - 5, y + 8, 4, 4, '#dc2626');
         px(x + 1, y + 8, 4, 4, '#dc2626');
         px(x - 1, y + 9, 2, 2, '#fef08a');
+      } else if (nb.accessory === 'crab') {
+        px(x - 10, y + 18, 20, 4, '#1e293b');
+        px(x - 3, y + 18, 6, 4, '#facc15');
+        px(x - 16, y + 8, 6, 8, '#dc2626');
+        px(x - 15, y + 6, 4, 3, '#dc2626');
+      } else if (nb.accessory === 'helmet') {
+        px(x - 10, y + 6, 20, 3, '#94a3b8');
+        px(x - 4, y + 12, 8, 5, '#38bdf8');
       }
     }
 
-    px(x - 10, y - 16, 20, 22, nb.body);
-    px(x - 8, y - 18, 16, 3, nb.body);
-    px(x + 6, y - 14, 4, 18, nb.shade);
-    if (nb.accessory !== 'ghost') {
-      px(x + 10, y - 12, 4, 10, nb.fin);
-      px(x + 12, y - 10, 3, 6, nb.fin);
+    if (nb.accessory !== 'cyclops') {
+      px(x - 10, y - 16, 20, 22, nb.body);
+      px(x - 8, y - 18, 16, 3, nb.body);
+      px(x + 6, y - 14, 4, 18, nb.shade);
+      if (nb.accessory !== 'ghost' && nb.accessory !== 'helmet') {
+        px(x + 10, y - 12, 4, 10, nb.fin);
+        px(x + 12, y - 10, 3, 6, nb.fin);
+      }
     }
 
     if (nb.accessory === 'beret') {
@@ -174,6 +192,27 @@ export function createRenderer(canvas, STATE) {
       px(x - 16, y + 8, 3, 8, '#334155');
       px(x - 13, y + 11, 5, 2, '#94a3b8');
       px(x - 8, y + 8, 3, 8, '#334155');
+    } else if (nb.accessory === 'crab') {
+      px(x - 7, y - 23, 3, 7, '#dc2626');
+      px(x + 2, y - 23, 3, 7, '#dc2626');
+      if (game.neighborMood === 'bought') {
+        px(x - 8, y - 24, 5, 5, '#fef08a');
+        px(x + 1, y - 24, 5, 5, '#fef08a');
+        px(x - 6, y - 23, 2, 3, '#111111');
+        px(x + 3, y - 23, 2, 3, '#111111');
+      } else {
+        px(x - 8, y - 24, 5, 5, '#ffffff');
+        px(x + 1, y - 24, 5, 5, '#ffffff');
+        px(x - 6, y - 22, 2, 2, '#111111');
+        px(x + 3, y - 22, 2, 2, '#111111');
+      }
+    } else if (nb.accessory === 'helmet') {
+      px(x - 13, y - 20, 26, 2, '#e0f2fe');
+      px(x - 13, y - 18, 2, 24, '#bae6fd');
+      px(x + 11, y - 18, 2, 24, '#bae6fd');
+      px(x - 11, y - 18, 3, 3, '#ffffff');
+      px(x + 7, y - 22, 6, 6, '#f472b6');
+      px(x + 9, y - 20, 2, 2, '#facc15');
     }
 
     // Holding bought chocolate bar!
@@ -184,7 +223,19 @@ export function createRenderer(canvas, STATE) {
     }
 
     // Eyes
-    if (game.neighborMood === 'horrified') {
+    if (nb.accessory === 'crab') {
+      if (game.neighborMood === 'blush' || game.neighborMood === 'bought') {
+        px(x - 10, y - 6, 4, 2, '#ff7aa2');
+        px(x + 2, y - 6, 4, 2, '#ff7aa2');
+      } else if (game.neighborMood === 'horrified') {
+        px(x + 6, y - 14, 2, 4, '#74d7ff');
+      }
+    } else if (nb.accessory === 'cyclops') {
+      px(x - 4, y - 4, 8, 7, '#fef08a');
+      px(x - 2, y - 2, 4, 4, '#dc2626');
+      px(x - 1, y - 1, 2, 2, '#111111');
+      px(x - 5, y - 6, 10, 2, '#111111');
+    } else if (game.neighborMood === 'horrified') {
       px(x - 9, y - 12, 6, 7, '#ffffff');
       px(x - 2, y - 12, 6, 7, '#ffffff');
       px(x - 7, y - 9, 2, 2, '#111111');
@@ -227,7 +278,10 @@ export function createRenderer(canvas, STATE) {
     }
 
     // Mouth
-    if (game.neighborMood === 'horrified' || nb.accessory === 'chocoholic') {
+    if (nb.accessory === 'cyclops') {
+      px(x - 4, y + 6, 8, 3, '#14532d');
+      px(x - 3, y + 7, 6, 1, '#ffffff');
+    } else if (game.neighborMood === 'horrified' || nb.accessory === 'chocoholic') {
       px(x - 9, y - 3, 8, 5, '#2b121c');
       px(x - 8, y - 2, 6, 2, '#ffffff');
     } else if (game.neighborMood === 'bought' || game.neighborMood === 'excited') {
@@ -332,6 +386,67 @@ export function createRenderer(canvas, STATE) {
       // Golden heart emblem above door
       px(188, 34, 10, 10, '#facc15');
       return { door: '#d97706', doorDark: '#78350f', accent: '#fef08a', porthole: false };
+    }
+
+    if (style === 'crab_trap') {
+      px(154, 34, 102, 112, '#8c4f24');
+      px(160, 26, 94, 10, '#a35d2c');
+      px(168, 20, 80, 8, '#b36a35');
+      px(154, 34, 4, 112, '#c27a44');
+      for (let py = 38; py < 144; py += 12) px(154, py, 102, 2, '#5c3114');
+      for (let rx = 160; rx <= 246; rx += 22) px(rx, 26, 3, 120, '#5c3114');
+      // Nautical pennant flags along the eaves
+      const flags = ['#ef4444', '#facc15', '#38bdf8', '#22c55e', '#f97316'];
+      for (let i = 0; i < flags.length; i++) {
+        px(164 + i * 16, 24, 10, 6, flags[i]);
+        px(166 + i * 16, 30, 6, 3, flags[i]);
+      }
+      px(226, 54, 20, 20, '#3b2313');
+      px(228, 56, 16, 16, '#fde68a');
+      px(235, 56, 2, 16, '#3b2313');
+      px(228, 63, 16, 2, '#3b2313');
+      return { door: '#9a5b2c', doorDark: '#52290f', accent: '#facc15', porthole: true };
+    }
+
+    if (style === 'treedome') {
+      // Translucent glass dome + oak tree visible inside
+      px(162, 22, 92, 124, '#bae6fd');
+      px(174, 14, 72, 10, '#bae6fd');
+      px(188, 10, 44, 6, '#e0f2fe');
+      px(164, 24, 4, 120, '#ecfeff');
+      // Interior tree canopy & grass floor
+      px(224, 90, 12, 46, '#7c4d2b');
+      px(214, 44, 34, 48, '#22c55e');
+      px(220, 34, 24, 16, '#16a34a');
+      px(210, 56, 40, 26, '#4ade80');
+      px(162, 134, 92, 12, '#16a34a');
+      // Steel dome frame & airlock vestibule
+      px(154, 46, 70, 100, '#94a3b8');
+      px(158, 42, 62, 6, '#cbd5e1');
+      px(154, 46, 4, 100, '#e2e8f0');
+      px(160, 48, 58, 4, '#facc15');
+      return { door: '#cbd5e1', doorDark: '#475569', accent: '#f59e0b', porthole: true };
+    }
+
+    if (style === 'bucket') {
+      // Giant riveted metal bucket with handle fist silhouette
+      px(154, 30, 102, 116, '#334155');
+      px(150, 24, 106, 8, '#1e293b');
+      px(154, 30, 5, 116, '#64748b');
+      px(154, 52, 102, 3, '#0f172a');
+      px(154, 128, 102, 4, '#0f172a');
+      for (let ry = 36; ry <= 140; ry += 16) px(160, ry, 2, 2, '#94a3b8');
+      // Fist emblem on roof
+      px(208, 6, 26, 18, '#475569');
+      px(206, 10, 30, 10, '#64748b');
+      px(214, 6, 2, 10, '#1e293b');
+      px(220, 6, 2, 10, '#1e293b');
+      px(226, 6, 2, 10, '#1e293b');
+      // Red laboratory window
+      px(228, 58, 18, 22, '#0f172a');
+      px(230, 60, 14, 18, '#dc2626');
+      px(232, 62, 4, 6, '#fca5a5');
+      return { door: '#475569', doorDark: '#0f172a', accent: '#ef4444', porthole: true };
     }
 
     // 'shipwreck'
@@ -892,10 +1007,12 @@ export function createRenderer(canvas, STATE) {
         ctx.font = 'bold 18px monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        const slamText =
+          st.houseStyle === 'anchor' || st.houseStyle === 'bucket' ? '콰아앙!!' : '쾅!!';
         ctx.fillStyle = '#111827';
-        ctx.fillText(st.houseStyle === 'anchor' ? '콰아앙!!' : '쾅!!', 165, 91);
+        ctx.fillText(slamText, 165, 91);
         ctx.fillStyle = '#ffe066';
-        ctx.fillText(st.houseStyle === 'anchor' ? '콰아앙!!' : '쾅!!', 164, 90);
+        ctx.fillText(slamText, 164, 90);
       } else {
         drawSpeechBubble(34, 66, st.lines.after, false, '#ffffff');
       }

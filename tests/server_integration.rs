@@ -263,3 +263,107 @@ async fn sse_stream_sets_proxy_headers_pushes_live_events_and_cleans_up_presence
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn phase6_stages_and_leaderboard_filters_work_over_http() {
+    let repo = RankingRepository::open(DbLocation::InMemory).expect("in-memory sqlite");
+    let config = AppConfig::with_public_dir(test_public_dir());
+    let state = AppState::new(repo, config.score_rate_limit, config.event_rate_limit);
+    let app = build_router(state, &config);
+
+    // Entry 1: higher total score (4350), 1 chocolate sold (using all 3 new stages)
+    let tour_high_score = json!([
+        { "stageId": "krusty_krab", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": false },
+        { "stageId": "sandys_dome", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": false },
+        { "stageId": "pine_choco", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": true },
+        { "stageId": "chum_bucket", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": false },
+        { "stageId": "sub_normal", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": false },
+        { "stageId": "ship_spooky", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": false },
+    ]);
+    let (status, r1) = send_json(
+        &app,
+        Method::POST,
+        "/api/scores",
+        Some(json!({ "nickname": "점수챔피언", "rounds": tour_high_score })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(r1["entry"]["score"], 4350);
+    assert_eq!(r1["entry"]["chocolatesSold"], 1);
+
+    // Entry 2: lower total score (2900), 3 chocolates sold (krusty_krab + sandys_dome + chum_bucket),
+    // plus a spoofed sale on a non-perfect round that server must reject.
+    let tour_high_choco = json!([
+        { "stageId": "krusty_krab", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": true },
+        { "stageId": "sandys_dome", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": true },
+        { "stageId": "chum_bucket", "notes": ["perfect", "perfect", "perfect", "perfect"], "soldChocolate": true },
+        { "stageId": "sub_normal", "notes": ["good", "good", "good", "good"], "soldChocolate": true },
+        { "stageId": "moai_artist", "notes": ["off", "off", "off", "off"], "soldChocolate": true },
+        { "stageId": "ship_spooky", "notes": ["miss", "miss", "miss", "miss"], "soldChocolate": true },
+    ]);
+    let (status, r2) = send_json(
+        &app,
+        Method::POST,
+        "/api/scores",
+        Some(json!({ "nickname": "초코부자", "rounds": tour_high_choco })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(r2["entry"]["chocolatesSold"], 3);
+    assert_eq!(r2["entry"]["score"], 2900);
+
+    // Default score ordering: 점수챔피언 first
+    let (status, by_score) = send_json(
+        &app,
+        Method::GET,
+        "/api/leaderboard?limit=10&period=daily&category=score",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_score["period"], "daily");
+    assert_eq!(by_score["category"], "score");
+    assert_eq!(by_score["leaderboard"][0]["nickname"], "점수챔피언");
+    assert_eq!(by_score["leaderboard"][1]["nickname"], "초코부자");
+
+    // Chocolates ordering: 초코부자 first
+    let (status, by_choco) = send_json(
+        &app,
+        Method::GET,
+        "/api/leaderboard?limit=10&period=weekly&category=chocolates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_choco["period"], "weekly");
+    assert_eq!(by_choco["category"], "chocolates");
+    assert_eq!(by_choco["leaderboard"][0]["nickname"], "초코부자");
+    assert_eq!(by_choco["leaderboard"][1]["nickname"], "점수챔피언");
+
+    // Invalid period query rejected with 400
+    let (bad_status, _) = send_json(&app, Method::GET, "/api/leaderboard?period=yearly", None).await;
+    assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+
+    // Events for the 3 new stages record house names in recentEvents ticker
+    for (stage_id, expected_house) in [
+        ("krusty_krab", "집게리아 뒷문"),
+        ("sandys_dome", "유리 돔 하우스"),
+        ("chum_bucket", "미끼 식당"),
+    ] {
+        let (ev_status, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/events",
+            Some(json!({ "type": "sold", "stageId": stage_id, "nickname": "신규탐방" })),
+        )
+        .await;
+        assert_eq!(ev_status, StatusCode::OK);
+
+        let (_, lb) = send_json(&app, Method::GET, "/api/leaderboard?limit=1", None).await;
+        let latest_msg = lb["recentEvents"][0]["message"].as_str().unwrap_or("");
+        assert!(
+            latest_msg.contains(expected_house),
+            "expected {expected_house} in ticker message: {latest_msg}"
+        );
+    }
+}

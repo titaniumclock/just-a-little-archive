@@ -20,7 +20,10 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 
-use crate::db::{DbError, GlobalStats, RankedEntry, RankingRepository, StatCounter};
+use crate::db::{
+    DbError, GlobalStats, LeaderboardCategory, LeaderboardPeriod, RankedEntry, RankingRepository,
+    StatCounter,
+};
 use crate::rate_limit::RateLimiter;
 use crate::realtime::{PresenceGuard, RealtimeHub, StreamEvent, TickerEvent, TickerKind};
 use crate::scoring::{Nickname, RoundInput, StageId, evaluate_tour};
@@ -120,11 +123,15 @@ struct HealthResponse {
 #[derive(Deserialize)]
 struct LeaderboardQuery {
     limit: Option<usize>,
+    period: Option<LeaderboardPeriod>,
+    category: Option<LeaderboardCategory>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LeaderboardResponse {
+    period: LeaderboardPeriod,
+    category: LeaderboardCategory,
     online_count: usize,
     stats: GlobalStats,
     leaderboard: Vec<RankedEntry>,
@@ -234,8 +241,15 @@ async fn leaderboard_handler(
     Query(query): Query<LeaderboardQuery>,
 ) -> Result<Json<LeaderboardResponse>, ApiError> {
     let limit = query.limit.unwrap_or(DEFAULT_LEADERBOARD_LIMIT);
-    let (leaderboard, stats) = state.repo.get_leaderboard_and_stats(limit).await?;
+    let period = query.period.unwrap_or_default();
+    let category = query.category.unwrap_or_default();
+    let (leaderboard, stats) = state
+        .repo
+        .get_filtered_leaderboard_and_stats(limit, period, category)
+        .await?;
     Ok(Json(LeaderboardResponse {
+        period,
+        category,
         online_count: state.hub.online_count(),
         stats,
         leaderboard,
@@ -368,6 +382,8 @@ async fn stream_handler(State(state): State<AppState>) -> Result<Response, ApiEr
         .await?;
 
     let init_payload = serde_json::to_string(&LeaderboardResponse {
+        period: LeaderboardPeriod::All,
+        category: LeaderboardCategory::Score,
         online_count: state.hub.online_count(),
         stats,
         leaderboard,

@@ -90,6 +90,17 @@
             <h2 class="section-title">글로벌 6집 투어 TOP 10</h2>
             <button id="refreshBoardBtn" class="btn compact-btn" type="button">새로고침</button>
           </div>
+          <div class="board-filters" aria-label="랭킹 필터">
+            <div class="filter-group" role="group" aria-label="기간 선택">
+              <button class="filter-btn active" type="button" data-board-period="all" aria-pressed="true">전체</button>
+              <button class="filter-btn" type="button" data-board-period="daily" aria-pressed="false">오늘</button>
+              <button class="filter-btn" type="button" data-board-period="weekly" aria-pressed="false">주간</button>
+            </div>
+            <div class="filter-group" role="group" aria-label="정렬 기준">
+              <button class="filter-btn active" type="button" data-board-category="score" aria-pressed="true">점수순</button>
+              <button class="filter-btn" type="button" data-board-category="chocolates" aria-pressed="false">초콜릿순</button>
+            </div>
+          </div>
           <table class="board-table">
             <thead>
               <tr>

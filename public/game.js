@@ -172,6 +172,75 @@ const STAGES = [
       buyAfter: '영혼까지 달콤해... 🍫',
     },
   },
+  {
+    id: 'krusty_krab',
+    houseStyle: 'crab_trap',
+    houseLabel: '집게리아 뒷문',
+    situationLabel: '알바 중 방해',
+    sky: 'day',
+    beatSec: 0.50,
+    pitchShift: 1.059,
+    prop: 'none',
+    saleChanceOnPerfect: 0.15,
+    neighbor: { body: '#dc2626', shade: '#991b1b', fin: '#7f1d1d', shirt: '#60a5fa', accessory: 'crab' },
+    lines: {
+      idle: '게살버거 냄새가 진동한다!',
+      greeting: '돈 내고 들어와!',
+      perfect1: '음... 손님 모으기 좋겠는데?',
+      perfect2: '노래 값도 받는다! (쾅)',
+      good: '바쁜데 비켜!',
+      off: '손님 다 도망간다!!',
+      after: '초콜릿 안 사시나...',
+      buy: '공짜 시식이면 받겠다!',
+      buyAfter: '돈 벌 냄새가 나네! 🍫',
+    },
+  },
+  {
+    id: 'sandys_dome',
+    houseStyle: 'treedome',
+    houseLabel: '유리 돔 하우스',
+    situationLabel: '실험 방해',
+    sky: 'day',
+    beatSec: 0.55,
+    pitchShift: 1.0,
+    prop: 'sparkle',
+    saleChanceOnPerfect: 0.35,
+    neighbor: { body: '#a16207', shade: '#713f12', fin: '#713f12', shirt: '#f8fafc', accessory: 'helmet' },
+    lines: {
+      idle: '우와, 안에 나무가 있네!',
+      greeting: '지금 실험 중이야!',
+      perfect1: '음파가 재밌네...',
+      perfect2: '그래도 바빠!',
+      good: '계산 다 꼬였잖아...',
+      off: '유리 깨지겠다!!',
+      after: '헬멧 써서 안 들렸나?',
+      buy: '실험 간식으로 딱이네!',
+      buyAfter: '당 보충 최고야! 🍫',
+    },
+  },
+  {
+    id: 'chum_bucket',
+    houseStyle: 'bucket',
+    houseLabel: '미끼 식당',
+    situationLabel: '비밀 작전 중',
+    sky: 'deep',
+    beatSec: 0.52,
+    pitchShift: 0.891,
+    prop: 'none',
+    saleChanceOnPerfect: 0.20,
+    neighbor: { body: '#22c55e', shade: '#15803d', fin: '#166534', shirt: '#1e293b', accessory: 'cyclops' },
+    lines: {
+      idle: '어두컴컴한 쇠양동이다!',
+      greeting: '비법 훔치러 왔냐?!',
+      perfect1: '나쁘지 않군...',
+      perfect2: '꺼져!',
+      good: '작전 방해하지 마!',
+      off: '고막 폭파 장치냐!!',
+      after: '엄청 작은 아저씨네...',
+      buy: '이 노래로 손님 끌어야지!',
+      buyAfter: '사악하게 달콤하군!! 🍫',
+    },
+  },
 ];
 
 // Rare special visitor: The iconic Chocoholic Fan!
@@ -295,15 +364,30 @@ for (let i = 0; i < 12; i++) {
   });
 }
 
+function shuffleCopy(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 function buildTourPlan() {
-  // Always visit the 6 distinct houses, with a 35% chance that house #5 or #6
-  // gets invaded by the rare Chocoholic Fan!
-  const list = [...STAGES];
+  // Always include pine_choco in slots 0..3 so every 6-house tour has a fair guaranteed-sale
+  // baseline, fill the other 5 slots with distinct shuffled houses from the remaining 8 stages,
+  // and keep the 35% rare Chocoholic Fan invasion on slot 4 or 5 without overwriting pine_choco.
+  const pine = STAGES.find((s) => s.id === 'pine_choco');
+  const others = shuffleCopy(STAGES.filter((s) => s.id !== 'pine_choco'));
+  const selected = others.slice(0, TOUR_LENGTH - 1);
+  const pineSlot = Math.floor(Math.random() * 4);
+  selected.splice(pineSlot, 0, pine);
+
   if (Math.random() < 0.35) {
     const slot = Math.random() < 0.5 ? 4 : 5;
-    list[slot] = CHOCO_FAN_STAGE;
+    selected[slot] = CHOCO_FAN_STAGE;
   }
-  return list;
+  return selected;
 }
 
 function resetRun(goToIdle) {
@@ -475,7 +559,7 @@ function enterState(next) {
       });
     }
   } else if (next === STATE.SLAMMED) {
-    const isHeavyHouse = st.houseStyle === 'anchor';
+    const isHeavyHouse = st.houseStyle === 'anchor' || st.houseStyle === 'bucket';
     const extraHard = isHeavyHouse || game.outcome === 'perfect' || game.outcome === 'disaster';
     game.doorOpen = 0;
     game.slammedCount += 1;
@@ -655,7 +739,7 @@ function update(dt) {
         vy: -14,
         life: 0.45,
         type: 'text',
-        text: st.houseStyle === 'anchor' ? '깡!' : '똑!',
+        text: st.houseStyle === 'anchor' || st.houseStyle === 'bucket' ? '깡!' : '똑!',
         color: '#fff3a1',
       });
       game.knockStep += 1;
@@ -739,6 +823,22 @@ function syncControls() {
 // =========================================================================
 // ONLINE LEADERBOARD & REAL-TIME SSE CLIENT
 // =========================================================================
+const periodFilterBtns = Array.from(document.querySelectorAll('[data-board-period]'));
+const categoryFilterBtns = Array.from(document.querySelectorAll('[data-board-category]'));
+let activeBoardPeriod = 'all';
+let activeBoardCategory = 'score';
+let boardFetchSeq = 0;
+
+function isDefaultBoardFilter() {
+  return activeBoardPeriod === 'all' && activeBoardCategory === 'score';
+}
+
+function emptyLeaderboardMessage() {
+  if (activeBoardPeriod === 'daily') return '오늘 등록된 기록이 아직 없어요.';
+  if (activeBoardPeriod === 'weekly') return '이번 주 등록된 기록이 아직 없어요.';
+  return '아직 등록된 기록이 없어요. 첫 1위가 되어보세요!';
+}
+
 function renderLeaderboard(list) {
   leaderboardBody.textContent = '';
   if (!Array.isArray(list) || list.length === 0) {
@@ -746,7 +846,7 @@ function renderLeaderboard(list) {
     const td = document.createElement('td');
     td.colSpan = 5;
     td.className = 'empty-note';
-    td.textContent = '아직 등록된 기록이 없어요. 첫 1위가 되어보세요!';
+    td.textContent = emptyLeaderboardMessage();
     tr.appendChild(td);
     leaderboardBody.appendChild(tr);
     return;
@@ -805,13 +905,21 @@ function addTickerItem(entry, prepend = true) {
 }
 
 async function fetchLeaderboard() {
+  const reqSeq = ++boardFetchSeq;
+  const params = new URLSearchParams({
+    limit: '10',
+    period: activeBoardPeriod,
+    category: activeBoardCategory,
+  });
   try {
-    const res = await fetch('/api/leaderboard?limit=10');
+    const res = await fetch(`/api/leaderboard?${params.toString()}`);
     if (!res.ok) return;
     const data = await res.json();
+    if (reqSeq !== boardFetchSeq) return;
     renderLeaderboard(data.leaderboard);
     renderGlobalStats(data.stats, data.onlineCount);
   } catch {
+    if (reqSeq !== boardFetchSeq) return;
     onlinePill.classList.add('offline');
     onlineCountEl.textContent = '오프라인';
   }
@@ -825,7 +933,11 @@ function connectStream() {
   const es = new EventSource('/api/stream');
   es.addEventListener('init', (ev) => {
     const data = JSON.parse(ev.data);
-    renderLeaderboard(data.leaderboard);
+    if (isDefaultBoardFilter()) {
+      renderLeaderboard(data.leaderboard);
+    } else {
+      fetchLeaderboard();
+    }
     renderGlobalStats(data.stats, data.onlineCount);
     tickerItems.length = 0;
     if (Array.isArray(data.recentEvents) && data.recentEvents.length > 0) {
@@ -838,7 +950,11 @@ function connectStream() {
   });
   es.addEventListener('leaderboard', (ev) => {
     const data = JSON.parse(ev.data);
-    renderLeaderboard(data.leaderboard);
+    if (isDefaultBoardFilter()) {
+      renderLeaderboard(data.leaderboard);
+    } else {
+      fetchLeaderboard();
+    }
     renderGlobalStats(data.stats, undefined);
   });
   es.addEventListener('stats', (ev) => {
@@ -912,6 +1028,36 @@ refreshBoardBtn.addEventListener('click', () => {
   fetchLeaderboard();
 });
 
+for (const btn of periodFilterBtns) {
+  btn.addEventListener('click', () => {
+    const nextPeriod = btn.dataset.boardPeriod;
+    if (!nextPeriod || nextPeriod === activeBoardPeriod) return;
+    activeBoardPeriod = nextPeriod;
+    for (const item of periodFilterBtns) {
+      const selected = item === btn;
+      item.classList.toggle('active', selected);
+      item.setAttribute('aria-pressed', String(selected));
+    }
+    btn.blur();
+    fetchLeaderboard();
+  });
+}
+
+for (const btn of categoryFilterBtns) {
+  btn.addEventListener('click', () => {
+    const nextCategory = btn.dataset.boardCategory;
+    if (!nextCategory || nextCategory === activeBoardCategory) return;
+    activeBoardCategory = nextCategory;
+    for (const item of categoryFilterBtns) {
+      const selected = item === btn;
+      item.classList.toggle('active', selected);
+      item.setAttribute('aria-pressed', String(selected));
+    }
+    btn.blur();
+    fetchLeaderboard();
+  });
+}
+
 submitForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (game.rankSubmitted || game.tourRounds.length !== TOUR_LENGTH) return;
@@ -939,7 +1085,11 @@ submitForm.addEventListener('submit', async (e) => {
     }
     game.rankSubmitted = true;
     submitStatus.textContent = `등록 완료! 글로벌 ${data.entry.rank}위 (${data.entry.score}점 · ${data.entry.grade}등급)`;
-    renderLeaderboard(data.leaderboard);
+    if (isDefaultBoardFilter()) {
+      renderLeaderboard(data.leaderboard);
+    } else {
+      fetchLeaderboard();
+    }
     renderGlobalStats(data.stats, undefined);
   } catch {
     submitStatus.textContent = '서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.';
