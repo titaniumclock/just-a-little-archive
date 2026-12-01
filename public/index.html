@@ -142,6 +142,9 @@
     </section>
   </div>
 
-  <script type="module" src="/game.js"></script>
+  <noscript>
+    <p style="text-align:center;padding:12px;font-weight:700;color:#b42318;">JavaScript가 비활성화되어 게임을 실행할 수 없습니다.</p>
+  </noscript>
+  <script type="module" src="/game.js" onerror="var el=document.getElementById('stageTag');if(el)el.textContent='게임 스크립트 로드 실패 (브라우저 차단기·네트워크 확인)';"></script>
 </body>
 </html>

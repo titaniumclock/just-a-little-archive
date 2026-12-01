@@ -271,6 +271,7 @@ const CHOCO_FAN_STAGE = {
 
 const audio = new ChiptuneAudio();
 const canvas = document.getElementById('gameCanvas');
+const hasCanvas2d = Boolean(canvas && typeof canvas.getContext === 'function' && canvas.getContext('2d'));
 const renderScene = createRenderer(canvas, STATE);
 
 // DOM elements
@@ -296,8 +297,24 @@ const onlineCountEl = document.getElementById('onlineCount');
 const globalSlammedEl = document.getElementById('globalSlammed');
 const globalSoldEl = document.getElementById('globalSold');
 
+function readStoredNick() {
+  try {
+    return window.localStorage.getItem('patrick_nick') || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredNick(value) {
+  try {
+    window.localStorage.setItem('patrick_nick', value);
+  } catch {
+    // Ignore storage errors when cookies/site storage are disabled.
+  }
+}
+
 // Restore saved nickname
-const savedNick = localStorage.getItem('patrick_nick') || '';
+const savedNick = readStoredNick();
 if (savedNick) {
   liveNickInput.value = savedNick;
   rankNickInput.value = savedNick;
@@ -935,8 +952,16 @@ function connectStream() {
     fetchLeaderboard();
     return;
   }
-  const es = new EventSource('/api/stream');
+  let es;
+  try {
+    es = new EventSource('/api/stream');
+  } catch {
+    fetchLeaderboard();
+    return;
+  }
+  let receivedInit = false;
   es.addEventListener('init', (ev) => {
+    receivedInit = true;
     const data = JSON.parse(ev.data);
     if (isDefaultBoardFilter()) {
       renderLeaderboard(data.leaderboard);
@@ -972,6 +997,9 @@ function connectStream() {
   es.onerror = () => {
     onlinePill.classList.add('offline');
     onlineCountEl.textContent = '재연결 중...';
+    if (!receivedInit) {
+      fetchLeaderboard();
+    }
   };
 }
 
@@ -1025,7 +1053,7 @@ crtBtn.addEventListener('click', () => {
 });
 
 liveNickInput.addEventListener('input', () => {
-  localStorage.setItem('patrick_nick', sanitizeNickname(liveNickInput.value));
+  writeStoredNick(sanitizeNickname(liveNickInput.value));
 });
 
 refreshBoardBtn.addEventListener('click', () => {
@@ -1071,7 +1099,7 @@ submitForm.addEventListener('submit', async (e) => {
     submitStatus.textContent = '닉네임을 1~12글자로 입력해 주세요.';
     return;
   }
-  localStorage.setItem('patrick_nick', nickname);
+  writeStoredNick(nickname);
   liveNickInput.value = nickname;
   submitRankBtn.disabled = true;
   submitStatus.textContent = '서버에 기록을 검증·등록하는 중...';
@@ -1114,6 +1142,9 @@ window.addEventListener('keydown', (e) => {
 
 // Init
 resetRun(false);
+if (!hasCanvas2d) {
+  stageTag.textContent = '캔버스 2D가 차단되어 화면을 그릴 수 없습니다 (브라우저 확장 확인)';
+}
 connectStream();
 
 let lastTs = performance.now();

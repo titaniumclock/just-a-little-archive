@@ -44,7 +44,10 @@ const SKY_THEMES = {
 };
 
 export function createRenderer(canvas, STATE) {
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+  if (!ctx) {
+    return function renderNoop() {};
+  }
   ctx.imageSmoothingEnabled = false;
 
   function px(x, y, w, h, color) {
