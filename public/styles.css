@@ -132,12 +132,21 @@ body {
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   transition: transform 0.05s ease, border-color 0.15s ease;
 }
 
-.btn:hover {
-  border-color: var(--sky);
+.btn:focus:not(:focus-visible),
+canvas.pixel-canvas:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@media (hover: hover) {
+  .btn:hover {
+    border-color: var(--sky);
+  }
 }
 
 .btn:active {
@@ -158,8 +167,10 @@ body {
   font-size: 0.86rem;
 }
 
-.btn.primary:hover {
-  background: #be185d;
+@media (hover: hover) {
+  .btn.primary:hover {
+    background: #be185d;
+  }
 }
 
 .screen-frame {
@@ -170,6 +181,10 @@ body {
   border: 3px solid #475569;
   border-radius: 8px;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 canvas.pixel-canvas {
@@ -179,6 +194,10 @@ canvas.pixel-canvas {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
