@@ -12,7 +12,7 @@ use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Json, Router, middleware};
 use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
@@ -110,6 +110,15 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
     Router::new()
         .nest("/api", api_router)
         .fallback_service(ServeDir::new(&config.public_dir))
+        .layer(middleware::map_response(default_no_cache_header))
+}
+
+async fn default_no_cache_header(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .entry(CACHE_CONTROL)
+        .or_insert_with(|| HeaderValue::from_static("no-cache"));
+    response
 }
 
 #[derive(Serialize)]

@@ -164,6 +164,13 @@ async fn rest_api_enforces_scoring_contract_ordering_and_static_assets() {
             .await
             .expect("static resp");
         assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+        assert_eq!(
+            resp.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache"),
+            "expected Cache-Control: no-cache for {path}"
+        );
     }
 
     let traversal = app

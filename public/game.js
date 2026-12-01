@@ -1,11 +1,11 @@
-import { ChiptuneAudio } from '/audio.js';
-import { createRenderer, W } from '/renderer.js';
+import { ChiptuneAudio } from '/audio.js?v=20261201-2';
+import { createRenderer, W } from '/renderer.js?v=20261201-2';
 import {
   evaluateRound,
   evaluateTour,
   sanitizeNickname,
   TOUR_LENGTH,
-} from '/scoring.js';
+} from '/scoring.js?v=20261201-2';
 
 const STATE = {
   TITLE: 'TITLE',
