@@ -1,0 +1,402 @@
+use std::convert::Infallible;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
+use axum::http::header::{CACHE_CONTROL, HeaderName, HeaderValue};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_core::Stream;
+use serde::{Deserialize, Serialize};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
+
+use crate::db::{DbError, GlobalStats, RankedEntry, RankingRepository, StatCounter};
+use crate::rate_limit::RateLimiter;
+use crate::realtime::{PresenceGuard, RealtimeHub, StreamEvent, TickerEvent, TickerKind};
+use crate::scoring::{Nickname, RoundInput, StageId, evaluate_tour};
+
+const SCORE_BODY_LIMIT: usize = 8 * 1024;
+const EVENT_BODY_LIMIT: usize = 2 * 1024;
+const DEFAULT_LEADERBOARD_LIMIT: usize = 20;
+
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub public_dir: PathBuf,
+    pub cors_origin: Option<String>,
+    pub score_rate_limit: u32,
+    pub event_rate_limit: u32,
+}
+
+impl AppConfig {
+    pub fn with_public_dir(public_dir: PathBuf) -> Self {
+        Self {
+            public_dir,
+            cors_origin: None,
+            score_rate_limit: 20,
+            event_rate_limit: 40,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub repo: RankingRepository,
+    pub hub: Arc<RealtimeHub>,
+    pub score_limiter: Arc<RateLimiter>,
+    pub event_limiter: Arc<RateLimiter>,
+}
+
+impl AppState {
+    pub fn new(repo: RankingRepository, score_rate_limit: u32, event_rate_limit: u32) -> Self {
+        Self {
+            repo,
+            hub: RealtimeHub::new(),
+            score_limiter: Arc::new(RateLimiter::new(Duration::from_secs(60), score_rate_limit)),
+            event_limiter: Arc::new(RateLimiter::new(Duration::from_secs(10), event_rate_limit)),
+        }
+    }
+}
+
+pub fn build_router(state: AppState, config: &AppConfig) -> Router {
+    let api_router = Router::new()
+        .route("/health", get(health_handler))
+        .route("/leaderboard", get(leaderboard_handler))
+        .route(
+            "/scores",
+            post(submit_score_handler).layer(DefaultBodyLimit::max(SCORE_BODY_LIMIT)),
+        )
+        .route(
+            "/events",
+            post(submit_event_handler).layer(DefaultBodyLimit::max(EVENT_BODY_LIMIT)),
+        )
+        .route("/stream", get(stream_handler))
+        .with_state(state);
+
+    let api_router = match config.cors_origin.as_deref() {
+        Some("*") => api_router.layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+                .allow_headers(Any),
+        ),
+        Some(origin) => {
+            if let Ok(value) = HeaderValue::from_str(origin) {
+                api_router.layer(
+                    CorsLayer::new()
+                        .allow_origin(value)
+                        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+                        .allow_headers(Any),
+                )
+            } else {
+                api_router
+            }
+        }
+        None => api_router,
+    };
+
+    Router::new()
+        .nest("/api", api_router)
+        .fallback_service(ServeDir::new(&config.public_dir))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthResponse {
+    ok: bool,
+    online_count: usize,
+    stats: GlobalStats,
+}
+
+#[derive(Deserialize)]
+struct LeaderboardQuery {
+    limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LeaderboardResponse {
+    online_count: usize,
+    stats: GlobalStats,
+    leaderboard: Vec<RankedEntry>,
+    recent_events: Vec<TickerEvent>,
+}
+
+#[derive(Deserialize)]
+struct SubmitScoreRequest {
+    nickname: String,
+    rounds: Vec<RoundInput>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitScoreResponse {
+    entry: RankedEntry,
+    stats: GlobalStats,
+    leaderboard: Vec<RankedEntry>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ActivityEventKind {
+    Sold,
+    Slammed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitEventRequest {
+    #[serde(rename = "type")]
+    kind: ActivityEventKind,
+    stage_id: StageId,
+    nickname: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SubmitEventResponse {
+    ok: bool,
+    stats: GlobalStats,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: String,
+}
+
+enum ApiError {
+    BadRequest(String),
+    TooManyRequests(String),
+    Internal(DbError),
+}
+
+impl From<DbError> for ApiError {
+    fn from(err: DbError) -> Self {
+        Self::Internal(err)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: msg })).into_response(),
+            Self::TooManyRequests(msg) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(ErrorResponse { error: msg }),
+            )
+                .into_response(),
+            Self::Internal(err) => {
+                tracing::error!(error = %err, "internal database error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ErrorResponse {
+                        error: "internal server error".to_owned(),
+                    }),
+                )
+                    .into_response()
+            }
+        }
+    }
+}
+
+fn extract_client_ip(headers: &HeaderMap, extensions: &Extensions) -> IpAddr {
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = forwarded.split(',').next().map(str::trim)
+        && let Ok(ip) = first.parse::<IpAddr>()
+    {
+        return ip;
+    }
+    if let Some(ConnectInfo(addr)) = extensions.get::<ConnectInfo<SocketAddr>>() {
+        return addr.ip();
+    }
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+async fn health_handler(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
+    let stats = state.repo.get_global_stats().await?;
+    Ok(Json(HealthResponse {
+        ok: true,
+        online_count: state.hub.online_count(),
+        stats,
+    }))
+}
+
+async fn leaderboard_handler(
+    State(state): State<AppState>,
+    Query(query): Query<LeaderboardQuery>,
+) -> Result<Json<LeaderboardResponse>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LEADERBOARD_LIMIT);
+    let (leaderboard, stats) = state.repo.get_leaderboard_and_stats(limit).await?;
+    Ok(Json(LeaderboardResponse {
+        online_count: state.hub.online_count(),
+        stats,
+        leaderboard,
+        recent_events: state.hub.recent_ticker(),
+    }))
+}
+
+async fn submit_score_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(payload): Json<SubmitScoreRequest>,
+) -> Result<(StatusCode, Json<SubmitScoreResponse>), ApiError> {
+    let ip = extract_client_ip(&headers, &extensions);
+    if !state.score_limiter.allow(ip) {
+        return Err(ApiError::TooManyRequests(
+            "rate limit exceeded; retry shortly".to_owned(),
+        ));
+    }
+
+    let nickname =
+        Nickname::parse(&payload.nickname).map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let evaluation =
+        evaluate_tour(&payload.rounds).map_err(|err| ApiError::BadRequest(err.to_string()))?;
+
+    let (entry, stats, leaderboard) = state
+        .repo
+        .add_score(nickname, evaluation, DEFAULT_LEADERBOARD_LIMIT)
+        .await?;
+
+    state.hub.broadcast_leaderboard(leaderboard.clone(), stats);
+    let ticker_msg = format!(
+        "{}님이 6집 투어 {}점 ({}등급 · 초콜릿 {}개)으로 {}위 달성!",
+        entry.nickname,
+        entry.score,
+        entry.grade.as_str(),
+        entry.chocolates_sold,
+        entry.rank,
+    );
+    state.hub.push_ticker(TickerKind::Rank, ticker_msg);
+
+    Ok((
+        StatusCode::CREATED,
+        Json(SubmitScoreResponse {
+            entry,
+            stats,
+            leaderboard,
+        }),
+    ))
+}
+
+async fn submit_event_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(payload): Json<SubmitEventRequest>,
+) -> Result<Json<SubmitEventResponse>, ApiError> {
+    let ip = extract_client_ip(&headers, &extensions);
+    if !state.event_limiter.allow(ip) {
+        return Err(ApiError::TooManyRequests(
+            "event rate limit exceeded".to_owned(),
+        ));
+    }
+
+    let nickname = Nickname::parse_or_default(payload.nickname.as_deref(), "익명 뚱이");
+    let house_name = payload.stage_id.display_house_name();
+
+    let (counter, ticker_kind, message) = match payload.kind {
+        ActivityEventKind::Sold => (
+            StatCounter::TotalSold,
+            TickerKind::Sold,
+            format!("{}님이 [{}]에서 초콜릿을 팔았습니다!", nickname.as_str(), house_name),
+        ),
+        ActivityEventKind::Slammed => (
+            StatCounter::TotalSlammed,
+            TickerKind::Slammed,
+            format!("{}님이 [{}]에서 문전박대 당했습니다!", nickname.as_str(), house_name),
+        ),
+    };
+
+    let stats = state.repo.increment_counter(counter, 1).await?;
+    state.hub.broadcast_stats(stats);
+    state.hub.push_ticker(ticker_kind, message);
+
+    Ok(Json(SubmitEventResponse { ok: true, stats }))
+}
+
+struct LiveSseStream {
+    _guard: PresenceGuard,
+    initial: Option<Event>,
+    rx: BroadcastStream<StreamEvent>,
+}
+
+impl Stream for LiveSseStream {
+    type Item = Result<Event, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(event) = self.initial.take() {
+            return Poll::Ready(Some(Ok(event)));
+        }
+
+        loop {
+            let next = Pin::new(&mut self.rx).poll_next(cx);
+            match next {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
+                    tracing::warn!(skipped, "sse subscriber lagged behind broadcast");
+                    continue;
+                }
+                Poll::Ready(Some(Ok(stream_event))) => {
+                    let Ok(data) = stream_event.to_json_payload() else {
+                        continue;
+                    };
+                    let event = Event::default()
+                        .event(stream_event.event_name())
+                        .data(data);
+                    return Poll::Ready(Some(Ok(event)));
+                }
+            }
+        }
+    }
+}
+
+async fn stream_handler(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let (guard, rx) = state.hub.connect();
+    let (leaderboard, stats) = state
+        .repo
+        .get_leaderboard_and_stats(DEFAULT_LEADERBOARD_LIMIT)
+        .await?;
+
+    let init_payload = serde_json::to_string(&LeaderboardResponse {
+        online_count: state.hub.online_count(),
+        stats,
+        leaderboard,
+        recent_events: state.hub.recent_ticker(),
+    })
+    .unwrap_or_else(|_| "{}".to_owned());
+
+    let stream = LiveSseStream {
+        _guard: guard,
+        initial: Some(Event::default().event("init").data(init_payload)),
+        rx: BroadcastStream::new(rx),
+    };
+
+    let sse = Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(25))
+            .text("heartbeat"),
+    );
+
+    let mut response = sse.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    // Prevent Nginx/Traefik reverse proxies from buffering SSE frames.
+    headers.insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    Ok(response)
+}

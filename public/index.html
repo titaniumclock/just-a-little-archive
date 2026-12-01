@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>사랑해요~ ★ 8-BIT Online</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand">
+        <h1>사랑해요~ ★ 8-BIT ONLINE</h1>
+        <p>뚱이의 비키니시티 초콜릿 방문판매 · 4박자 열창 리듬 게임</p>
+      </div>
+      <div class="global-pills">
+        <span id="onlinePill" class="pill offline">
+          <span class="dot"></span><span id="onlineCount">연결 중...</span>
+        </span>
+        <span id="globalSlammed" class="pill">전 세계 문전박대 0</span>
+        <span id="globalSold" class="pill">전 세계 초콜릿 판매 0</span>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- Left: Famicom Arcade Screen & Controls -->
+      <section class="card">
+        <div class="mode-bar">
+          <div class="mode-tabs" role="tablist" aria-label="게임 모드 선택">
+            <button id="modeTourBtn" class="btn active" type="button">6집 투어 랭킹전</button>
+            <button id="modeFreeBtn" class="btn" type="button">자유 방문 모드</button>
+          </div>
+          <span id="stageTag" class="stage-tag">SPACE / 클릭으로 시작</span>
+        </div>
+
+        <div class="screen-frame">
+          <canvas
+            id="gameCanvas"
+            width="256"
+            height="192"
+            class="pixel-canvas"
+            aria-label="뚱이의 사랑해요 8비트 레트로 게임 화면"
+          ></canvas>
+        </div>
+
+        <div class="controls-row">
+          <div class="controls-left">
+            <button id="actionBtn" class="btn primary" type="button">시작하기 [SPACE]</button>
+            <button id="restartBtn" class="btn" type="button">다시 시작</button>
+          </div>
+          <div class="controls-right">
+            <button id="soundBtn" class="btn" type="button" aria-pressed="true">소리 ON</button>
+            <button id="crtBtn" class="btn" type="button" aria-pressed="true">CRT ON</button>
+          </div>
+        </div>
+
+        <div class="nick-row">
+          <label for="liveNickInput">실시간 피드 닉네임:</label>
+          <input
+            id="liveNickInput"
+            class="nick-input"
+            type="text"
+            maxlength="12"
+            placeholder="익명 뚱이"
+            autocomplete="off"
+          />
+        </div>
+
+        <!-- 6-House Tour Complete: Online Ranking Submission -->
+        <div id="submitBox" class="submit-box hidden">
+          <h3>★ 6집 투어 완료! 온라인 랭킹 등록 ★</h3>
+          <p id="submitSummary" class="submit-summary"></p>
+          <form id="submitForm" class="submit-form">
+            <input
+              id="rankNickInput"
+              class="nick-input"
+              type="text"
+              maxlength="12"
+              placeholder="닉네임 (1~12자)"
+              required
+              autocomplete="off"
+            />
+            <button id="submitRankBtn" class="btn primary" type="submit">랭킹 등록</button>
+          </form>
+          <p id="submitStatus" class="submit-status"></p>
+        </div>
+      </section>
+
+      <!-- Right: Live Online Global Ranking + Real-Time Activity Ticker -->
+      <aside class="side-stack">
+        <section class="card">
+          <h2 class="section-title">
+            <span>글로벌 6집 투어 TOP 10</span>
+            <button id="refreshBoardBtn" class="btn" type="button">새로고침</button>
+          </h2>
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>닉네임</th>
+                <th class="num">점수</th>
+                <th class="num">초콜릿</th>
+                <th class="num">등급</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboardBody">
+              <tr><td colspan="5" class="empty-note">기록을 불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="card">
+          <h2 class="section-title">
+            <span>비키니시티 실시간 속보</span>
+          </h2>
+          <ul id="tickerList" class="ticker-list">
+            <li class="empty-note">방문판매 소식을 기다리는 중...</li>
+          </ul>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/game.js"></script>
+</body>
+</html>

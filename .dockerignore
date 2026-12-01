@@ -1,0 +1,11 @@
+target
+data
+.git
+.gitignore
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+README.md
+docker-compose.yml
