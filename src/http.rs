@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as RoutePath, Query, State};
 use axum::http::header::{CACHE_CONTROL, HeaderName, HeaderValue};
-use axum::http::{Extensions, HeaderMap, Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -20,6 +20,7 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 
+use crate::assets::StaticAssets;
 use crate::db::{
     DbError, GlobalStats, LeaderboardCategory, LeaderboardPeriod, RankedEntry, RankingRepository,
     StatCounter,
@@ -107,10 +108,59 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
         None => api_router,
     };
 
-    Router::new()
-        .nest("/api", api_router)
+    let mut router = Router::new().nest("/api", api_router);
+
+    match StaticAssets::load(&config.public_dir) {
+        Ok(loaded) => {
+            let assets = Arc::new(loaded);
+            let static_routes = Router::new()
+                .route("/", get(index_asset_handler))
+                .route("/index.html", get(index_asset_handler))
+                .route("/assets/{filename}", get(fingerprinted_asset_handler))
+                .route("/styles.css", get(legacy_asset_handler))
+                .route("/game.js", get(legacy_asset_handler))
+                .route("/audio.js", get(legacy_asset_handler))
+                .route("/renderer.js", get(legacy_asset_handler))
+                .route("/scoring.js", get(legacy_asset_handler))
+                .with_state(assets);
+            router = router.merge(static_routes);
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to fingerprint static assets; falling back to ServeDir");
+        }
+    }
+
+    router
         .fallback_service(ServeDir::new(&config.public_dir))
         .layer(middleware::map_response(default_no_cache_header))
+}
+
+async fn index_asset_handler(
+    State(assets): State<Arc<StaticAssets>>,
+    headers: HeaderMap,
+) -> Response {
+    assets.serve_index(&headers)
+}
+
+async fn fingerprinted_asset_handler(
+    State(assets): State<Arc<StaticAssets>>,
+    RoutePath(filename): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let path = format!("/assets/{filename}");
+    assets
+        .serve_fingerprinted(&path, &headers)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+async fn legacy_asset_handler(
+    State(assets): State<Arc<StaticAssets>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    assets
+        .serve_legacy(uri.path(), &headers)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 async fn default_no_cache_header(mut response: Response) -> Response {

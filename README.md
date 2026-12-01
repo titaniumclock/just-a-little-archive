@@ -9,6 +9,7 @@
   - `src/db.rs`: SQLite WAL 영속 랭킹·통계 저장소 (`spawn_blocking` 격리)
   - `src/realtime.rs`: `broadcast` 채널 + RAII `PresenceGuard` 기반 실시간 SSE 허브
   - `src/rate_limit.rs`: IP별 요청 속도 제한
+  - `src/assets.rs`: 내용 해시 기반 정적 자산 핑거프린팅(`/assets/*.<hash>.*` `immutable` 캐시 + HTML `ETag`/`304`)
   - `src/http.rs`: REST API(`/api/health`, `/api/leaderboard?period=all|daily|weekly&category=score|chocolates`, `/api/scores`, `/api/events`), SSE(`/api/stream`, `X-Accel-Buffering: no`), 정적 파일 서빙
 
 ## 로컬 실행 및 테스트

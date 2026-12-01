@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod db;
 pub mod http;
 pub mod rate_limit;

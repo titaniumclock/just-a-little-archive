@@ -1,11 +1,11 @@
-import { ChiptuneAudio } from '/audio.js?v=20261201-2';
-import { createRenderer, W } from '/renderer.js?v=20261201-2';
+import { ChiptuneAudio } from '/audio.js';
+import { createRenderer, W } from '/renderer.js';
 import {
   evaluateRound,
   evaluateTour,
   sanitizeNickname,
   TOUR_LENGTH,
-} from '/scoring.js?v=20261201-2';
+} from '/scoring.js';
 
 const STATE = {
   TITLE: 'TITLE',
@@ -888,12 +888,17 @@ function renderGlobalStats(stats, onlineCount) {
   }
 }
 
+const latestTickerEl = document.getElementById('latestTicker');
 const tickerItems = [];
 function addTickerItem(entry, prepend = true) {
   if (!entry || !entry.message) return;
   if (prepend) tickerItems.unshift(entry);
   else tickerItems.push(entry);
   if (tickerItems.length > 15) tickerItems.length = 15;
+
+  if (latestTickerEl && tickerItems.length > 0) {
+    latestTickerEl.textContent = tickerItems[0].message;
+  }
 
   tickerList.textContent = '';
   for (const item of tickerItems) {

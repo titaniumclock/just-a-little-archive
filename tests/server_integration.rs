@@ -374,3 +374,106 @@ async fn phase6_stages_and_leaderboard_filters_work_over_http() {
         );
     }
 }
+
+#[tokio::test]
+async fn fingerprinted_assets_serve_immutable_and_index_revalidates_with_etag() {
+    let repo = RankingRepository::open(DbLocation::InMemory).expect("in-memory sqlite");
+    let config = AppConfig::with_public_dir(test_public_dir());
+    let state = AppState::new(repo, config.score_rate_limit, config.event_rate_limit);
+    let app = build_router(state, &config);
+
+    // 1. Index HTML carries no-cache + ETag and links fingerprinted /assets/* URLs
+    let index_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).expect("req"))
+        .await
+        .expect("index resp");
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    assert_eq!(
+        index_resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    let etag = index_resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .expect("index etag")
+        .to_owned();
+    let html_bytes = index_resp.into_body().collect().await.expect("html").to_bytes();
+    let html = String::from_utf8(html_bytes.to_vec()).expect("utf8 html");
+
+    let css_href = html
+        .split("href=\"")
+        .skip(1)
+        .filter_map(|part| part.split('"').next())
+        .find(|href| href.starts_with("/assets/styles.") && href.ends_with(".css"))
+        .expect("fingerprinted styles.css href in HTML");
+    let game_src = html
+        .split("src=\"")
+        .skip(1)
+        .filter_map(|part| part.split('"').next())
+        .find(|src| src.starts_with("/assets/game.") && src.ends_with(".js"))
+        .expect("fingerprinted game.js src in HTML");
+
+    // 2. Conditional GET on / with matching ETag returns 304 Not Modified with 0-byte body
+    let revalidate_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header("if-none-match", &etag)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("revalidate resp");
+    assert_eq!(revalidate_resp.status(), StatusCode::NOT_MODIFIED);
+    assert!(revalidate_resp.into_body().collect().await.expect("body").to_bytes().is_empty());
+
+    // 3. Fingerprinted CSS and JS carry public, max-age=31536000, immutable
+    for asset_path in [css_href, game_src] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(asset_path).body(Body::empty()).expect("req"))
+            .await
+            .expect("asset resp");
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {asset_path}");
+        assert_eq!(
+            resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable"),
+            "expected immutable cache header for {asset_path}"
+        );
+    }
+
+    // 4. Fingerprinted game.js imports fingerprinted leaf modules
+    let game_resp = app
+        .clone()
+        .oneshot(Request::builder().uri(game_src).body(Body::empty()).expect("req"))
+        .await
+        .expect("game resp");
+    let game_js = String::from_utf8(
+        game_resp.into_body().collect().await.expect("game").to_bytes().to_vec(),
+    )
+    .expect("utf8 game");
+    for stem in ["audio", "renderer", "scoring"] {
+        let needle = format!("'/assets/{stem}.");
+        assert!(game_js.contains(&needle), "expected fingerprinted import {needle} in game.js");
+    }
+
+    // 5. Unknown/stale fingerprinted hash returns 404 with no-cache
+    let stale_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/styles.000000000000.css")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("stale resp");
+    assert_eq!(stale_resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        stale_resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+}
