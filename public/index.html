@@ -3,44 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>사랑해요~ ★ 8-BIT Online</title>
+  <title>사랑해요~ 8-BIT Online</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%231e1b18'/%3E%3Crect x='3' y='2' width='10' height='12' fill='%236e3b1e'/%3E%3Crect x='3' y='8' width='10' height='6' fill='%23e8b931'/%3E%3Crect x='5' y='4' width='2' height='2' fill='%23995730'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%23995730'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="app-shell">
     <header class="top-header">
-      <div class="brand">
-        <h1>사랑해요~ ★ 8-BIT ONLINE</h1>
-        <p>뚱이의 비키니시티 초콜릿 방문판매 · 4박자 열창 리듬 게임</p>
-      </div>
-      <div class="global-pills">
-        <span id="onlinePill" class="pill offline">
-          <span class="dot"></span><span id="onlineCount">연결 중...</span>
+      <h1 class="site-title">사랑해요~ <span class="title-tag">8-BIT ONLINE</span></h1>
+      <div class="global-ledger" aria-label="실시간 전역 현황">
+        <span id="onlinePill" class="ledger-item status-item offline">
+          <span class="status-mark" aria-hidden="true"></span><span id="onlineCount">연결 중...</span>
         </span>
-        <span id="globalSlammed" class="pill">전 세계 문전박대 0</span>
-        <span id="globalSold" class="pill">전 세계 초콜릿 판매 0</span>
+        <span id="globalSlammed" class="ledger-item">전 세계 문전박대 0</span>
+        <span id="globalSold" class="ledger-item">전 세계 초콜릿 판매 0</span>
       </div>
     </header>
 
     <main class="main-grid">
-      <!-- Left: Famicom Arcade Screen & Controls -->
-      <section class="card">
+      <section class="panel console-panel" aria-label="게임 화면 및 조작">
         <div class="mode-bar">
           <div class="mode-tabs" role="tablist" aria-label="게임 모드 선택">
-            <button id="modeTourBtn" class="btn active" type="button">6집 투어 랭킹전</button>
-            <button id="modeFreeBtn" class="btn" type="button">자유 방문 모드</button>
+            <button id="modeTourBtn" class="btn tab-btn active" type="button">6집 투어 랭킹전</button>
+            <button id="modeFreeBtn" class="btn tab-btn" type="button">자유 방문 모드</button>
           </div>
           <span id="stageTag" class="stage-tag">SPACE / 클릭으로 시작</span>
         </div>
 
-        <div class="screen-frame">
-          <canvas
-            id="gameCanvas"
-            width="256"
-            height="192"
-            class="pixel-canvas"
-            aria-label="뚱이의 사랑해요 8비트 레트로 게임 화면"
-          ></canvas>
+        <div class="screen-bezel">
+          <div class="screen-frame">
+            <canvas
+              id="gameCanvas"
+              width="256"
+              height="192"
+              class="pixel-canvas"
+              aria-label="뚱이의 사랑해요 8비트 레트로 게임 화면"
+            ></canvas>
+          </div>
         </div>
 
         <div class="controls-row">
@@ -49,13 +48,13 @@
             <button id="restartBtn" class="btn" type="button">다시 시작</button>
           </div>
           <div class="controls-right">
-            <button id="soundBtn" class="btn" type="button" aria-pressed="true">소리 ON</button>
-            <button id="crtBtn" class="btn" type="button" aria-pressed="true">CRT ON</button>
+            <button id="soundBtn" class="btn toggle-btn" type="button" aria-pressed="true">소리 ON</button>
+            <button id="crtBtn" class="btn toggle-btn" type="button" aria-pressed="true">CRT ON</button>
           </div>
         </div>
 
         <div class="nick-row">
-          <label for="liveNickInput">실시간 피드 닉네임:</label>
+          <label for="liveNickInput">실시간 피드 닉네임</label>
           <input
             id="liveNickInput"
             class="nick-input"
@@ -66,9 +65,8 @@
           />
         </div>
 
-        <!-- 6-House Tour Complete: Online Ranking Submission -->
         <div id="submitBox" class="submit-box hidden">
-          <h3>★ 6집 투어 완료! 온라인 랭킹 등록 ★</h3>
+          <h3>6집 투어 완료 — 온라인 랭킹 등록</h3>
           <p id="submitSummary" class="submit-summary"></p>
           <form id="submitForm" class="submit-form">
             <input
@@ -86,21 +84,20 @@
         </div>
       </section>
 
-      <!-- Right: Live Online Global Ranking + Real-Time Activity Ticker -->
       <aside class="side-stack">
-        <section class="card">
-          <h2 class="section-title">
-            <span>글로벌 6집 투어 TOP 10</span>
-            <button id="refreshBoardBtn" class="btn" type="button">새로고침</button>
-          </h2>
+        <section class="panel" aria-label="글로벌 랭킹">
+          <div class="section-head">
+            <h2 class="section-title">글로벌 6집 투어 TOP 10</h2>
+            <button id="refreshBoardBtn" class="btn compact-btn" type="button">새로고침</button>
+          </div>
           <table class="board-table">
             <thead>
               <tr>
-                <th>#</th>
-                <th>닉네임</th>
-                <th class="num">점수</th>
-                <th class="num">초콜릿</th>
-                <th class="num">등급</th>
+                <th class="col-rank">#</th>
+                <th class="col-nick">닉네임</th>
+                <th class="num col-score">점수</th>
+                <th class="num col-choco">초콜릿</th>
+                <th class="num col-grade">등급</th>
               </tr>
             </thead>
             <tbody id="leaderboardBody">
@@ -109,10 +106,10 @@
           </table>
         </section>
 
-        <section class="card">
-          <h2 class="section-title">
-            <span>비키니시티 실시간 속보</span>
-          </h2>
+        <section class="panel" aria-label="비키니시티 실시간 속보">
+          <div class="section-head">
+            <h2 class="section-title">비키니시티 실시간 속보</h2>
+          </div>
           <ul id="tickerList" class="ticker-list">
             <li class="empty-note">방문판매 소식을 기다리는 중...</li>
           </ul>
