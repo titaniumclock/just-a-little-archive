@@ -27,9 +27,10 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // WebGL2 requires texture sampling in uniform control flow prior to discard.
     let tex = textureSample(atlas_tex, atlas_sampler, in.uv);
-    let out_rgb = tex.rgb * in.color.rgb;
-    let out_a = tex.a * in.color.a;
+    let out_rgb = clamp(tex.rgb * in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_a = clamp(tex.a * in.color.a, 0.0, 1.0);
     if (out_a < 0.01) {
         discard;
     }

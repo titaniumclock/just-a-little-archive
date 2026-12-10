@@ -1,24 +1,32 @@
-use std::f32::consts::TAU;
-
 use bytemuck::{Pod, Zeroable};
+use game_blockheads_core::ids::{BackwallId, TileId, TilePos};
 use game_blockheads_core::sim::Simulation;
-use game_blockheads_core::types::{CreatureKind, QueuedAction, TileId, WORLD_H};
-use game_blockheads_core::world::shortest_dx;
+use game_blockheads_core::world::World;
 use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
 
 use crate::atlas::{
-    ATLAS_SIZE, build_procedural_atlas, cell_for_backwall, cell_for_tile_front, cell_for_tile_top,
-    uv_for_cell,
+    ATLAS_SIZE, AtlasCell, build_procedural_atlas, cell_for_backwall, cell_for_tile_front,
+    cell_for_tile_top, portal_level_tint, uv_for_cell,
 };
+use crate::renderer_entities::{push_entities_layer, push_overlays_layer};
+use crate::sky::push_celestial_sky;
+
+pub const MIN_ZOOM: f32 = 0.60;
+pub const MAX_ZOOM: f32 = 1.85;
+
+const INITIAL_VERTEX_CAP: usize = 32_768;
+const INITIAL_INDEX_CAP: usize = 49_152;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    pos: [f32; 2],
-    uv: [f32; 2],
-    color: [f32; 4],
+pub struct Vertex {
+    pub pos: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<Vertex>() == 32);
 
 impl Vertex {
     const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -26,6 +34,297 @@ impl Vertex {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
     };
+}
+
+#[derive(Clone, Copy)]
+pub struct Viewport {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Viewport {
+    pub fn px_to_ndc(self, pt: [f32; 2]) -> [f32; 2] {
+        [
+            (pt[0] / self.width) * 2.0 - 1.0,
+            1.0 - (pt[1] / self.height) * 2.0,
+        ]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct CameraView {
+    pub viewport: Viewport,
+    pub camera_x: f32,
+    pub camera_y: f32,
+    pub tile_px: f32,
+}
+
+impl CameraView {
+    pub fn world_to_px(&self, world: &World, wx: f32, wy: f32) -> (f32, f32) {
+        let rel_x = world.shortest_dx(self.camera_x, wx);
+        let sx = self.viewport.width * 0.5 + rel_x * self.tile_px;
+        let sy = self.viewport.height * 0.5 + (wy - self.camera_y) * self.tile_px;
+        (sx, sy)
+    }
+
+    pub fn tile_to_px(&self, rel_x: i32, cam_tx: i32, ty: i32) -> (f32, f32) {
+        let wx = (cam_tx + rel_x) as f32;
+        let sx = self.viewport.width * 0.5 + (wx - self.camera_x) * self.tile_px;
+        let sy = self.viewport.height * 0.5 + (ty as f32 - self.camera_y) * self.tile_px;
+        (sx, sy)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct ScreenRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct QuadSpec {
+    pub rect: ScreenRect,
+    pub uv: [f32; 4],
+}
+
+#[derive(Clone, Copy)]
+pub struct ParallelogramSpec {
+    pub corners: [[f32; 2]; 4],
+    pub uv: [f32; 4],
+}
+
+#[derive(Clone, Copy)]
+pub struct CornerColors {
+    pub tl: [f32; 4],
+    pub tr: [f32; 4],
+    pub br: [f32; 4],
+    pub bl: [f32; 4],
+}
+
+impl CornerColors {
+    pub const fn uniform(color: [f32; 4]) -> Self {
+        Self {
+            tl: color,
+            tr: color,
+            br: color,
+            bl: color,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct RenderFrameParams {
+    pub day_brightness: f32,
+    pub tick_accum: f32,
+    pub reduced_motion: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct VisibleBounds {
+    pub cam_tx: i32,
+    pub half_cols: i32,
+    pub min_y: i32,
+    pub max_y: i32,
+}
+
+pub struct DrawBatch {
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+    viewport: Viewport,
+    white_uv: [f32; 4],
+}
+
+impl DrawBatch {
+    pub fn new(viewport: Viewport) -> Self {
+        Self {
+            vertices: Vec::with_capacity(INITIAL_VERTEX_CAP),
+            indices: Vec::with_capacity(INITIAL_INDEX_CAP),
+            viewport,
+            white_uv: uv_for_cell(AtlasCell::SolidWhite).as_array(),
+        }
+    }
+
+    pub fn begin(&mut self, viewport: Viewport) {
+        self.vertices.clear();
+        self.indices.clear();
+        self.viewport = viewport;
+    }
+
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+
+    pub fn push_quad_lit(&mut self, quad: QuadSpec, colors: CornerColors) {
+        let r = quad.rect;
+        let corners = [
+            [r.x, r.y],
+            [r.x + r.w, r.y],
+            [r.x + r.w, r.y + r.h],
+            [r.x, r.y + r.h],
+        ];
+        self.push_parallelogram_lit(ParallelogramSpec { corners, uv: quad.uv }, colors);
+    }
+
+    pub fn push_quad(&mut self, quad: QuadSpec, color: [f32; 4]) {
+        self.push_quad_lit(quad, CornerColors::uniform(color));
+    }
+
+    pub fn push_colored_quad(&mut self, rect: ScreenRect, color: [f32; 4]) {
+        self.push_quad(QuadSpec { rect, uv: self.white_uv }, color);
+    }
+
+    pub fn push_gradient_rect(&mut self, rect: ScreenRect, top: [f32; 4], bottom: [f32; 4]) {
+        self.push_quad_lit(
+            QuadSpec { rect, uv: self.white_uv },
+            CornerColors {
+                tl: top,
+                tr: top,
+                br: bottom,
+                bl: bottom,
+            },
+        );
+    }
+
+    pub fn push_trapezoid_grad(&mut self, corners: [[f32; 2]; 4], top: [f32; 4], bottom: [f32; 4]) {
+        self.push_parallelogram_lit(
+            ParallelogramSpec {
+                corners,
+                uv: self.white_uv,
+            },
+            CornerColors {
+                tl: top,
+                tr: top,
+                br: bottom,
+                bl: bottom,
+            },
+        );
+    }
+
+    pub fn push_parallelogram_lit(&mut self, shape: ParallelogramSpec, colors: CornerColors) {
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            return;
+        };
+        let uv = shape.uv;
+        let vp = self.viewport;
+        self.vertices.extend_from_slice(&[
+            Vertex {
+                pos: vp.px_to_ndc(shape.corners[0]),
+                uv: [uv[0], uv[1]],
+                color: colors.tl,
+            },
+            Vertex {
+                pos: vp.px_to_ndc(shape.corners[1]),
+                uv: [uv[2], uv[1]],
+                color: colors.tr,
+            },
+            Vertex {
+                pos: vp.px_to_ndc(shape.corners[2]),
+                uv: [uv[2], uv[3]],
+                color: colors.br,
+            },
+            Vertex {
+                pos: vp.px_to_ndc(shape.corners[3]),
+                uv: [uv[0], uv[3]],
+                color: colors.bl,
+            },
+        ]);
+        self.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct CornerSample {
+    rgb: [f32; 3],
+    ao: f32,
+}
+
+struct CornerLightCache {
+    samples: Vec<CornerSample>,
+    stride_x: usize,
+    stride_y: usize,
+    origin_x: i32,
+    origin_y: i32,
+}
+
+impl CornerLightCache {
+    fn new() -> Self {
+        Self {
+            samples: Vec::with_capacity(2048),
+            stride_x: 0,
+            stride_y: 0,
+            origin_x: 0,
+            origin_y: 0,
+        }
+    }
+
+    fn populate(&mut self, world: &World, bounds: VisibleBounds, day_b: f32) {
+        let cols = (bounds.half_cols * 2 + 1).max(0) as usize;
+        let rows = (bounds.max_y - bounds.min_y + 1).max(0) as usize;
+        let stride_x = cols + 1;
+        let stride_y = rows + 1;
+        self.origin_x = bounds.cam_tx - bounds.half_cols;
+        self.origin_y = bounds.min_y;
+        self.stride_x = stride_x;
+        self.stride_y = stride_y;
+        self.samples.clear();
+        self.samples.reserve(stride_x * stride_y);
+
+        for vy_off in 0..stride_y {
+            let vy = self.origin_y + vy_off as i32;
+            for vx_off in 0..stride_x {
+                let vx = self.origin_x + vx_off as i32;
+                self.samples.push(CornerSample {
+                    rgb: world.corner_light_rgb(vx, vy, day_b),
+                    ao: world.corner_ao(vx, vy),
+                });
+            }
+        }
+    }
+
+    fn sample(&self, vx: i32, vy: i32) -> CornerSample {
+        const FALLBACK: CornerSample = CornerSample {
+            rgb: [0.2, 0.2, 0.2],
+            ao: 1.0,
+        };
+        let Some(dx_i32) = vx.checked_sub(self.origin_x) else {
+            return FALLBACK;
+        };
+        let Some(dy_i32) = vy.checked_sub(self.origin_y) else {
+            return FALLBACK;
+        };
+        let Ok(dx) = usize::try_from(dx_i32) else {
+            return FALLBACK;
+        };
+        let Ok(dy) = usize::try_from(dy_i32) else {
+            return FALLBACK;
+        };
+        if dx >= self.stride_x || dy >= self.stride_y {
+            return FALLBACK;
+        }
+        let Some(idx) = dy
+            .checked_mul(self.stride_x)
+            .and_then(|row| row.checked_add(dx))
+        else {
+            return FALLBACK;
+        };
+        self.samples.get(idx).copied().unwrap_or(FALLBACK)
+    }
+
+    fn tile_corners(&self, tx: i32, ty: i32) -> [CornerSample; 4] {
+        [
+            self.sample(tx, ty),
+            self.sample(tx + 1, ty),
+            self.sample(tx + 1, ty + 1),
+            self.sample(tx, ty + 1),
+        ]
+    }
 }
 
 pub struct WgpuRenderer {
@@ -37,24 +336,23 @@ pub struct WgpuRenderer {
     bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
-    vertices: Vec<Vertex>,
+    index_buffer: wgpu::Buffer,
+    index_capacity: usize,
+    batch: DrawBatch,
+    light_cache: CornerLightCache,
     backend_name: &'static str,
+    reduced_motion: bool,
 }
 
 impl WgpuRenderer {
     pub async fn new(canvas: HtmlCanvasElement, width: u32, height: u32) -> Result<Self, String> {
-        let w = width.max(1);
-        let h = height.max(1);
-
         let instance = wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         })
         .await;
 
-        let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-            .map_err(|e| format!("failed to create wgpu surface: {e:?}"))?;
+        let surface = create_canvas_surface(&instance, canvas)?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -85,13 +383,23 @@ impl WgpuRenderer {
             .await
             .map_err(|e| format!("failed to request wgpu device: {e:?}"))?;
 
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        let w = width.clamp(1, max_dim);
+        let h = height.clamp(1, max_dim);
+
         let caps = surface.get_capabilities(&adapter);
+        let Some(default_fmt) = caps.formats.first().copied() else {
+            return Err("surface reported zero supported texture formats".to_owned());
+        };
+        let Some(alpha_mode) = caps.alpha_modes.first().copied() else {
+            return Err("surface reported zero supported alpha modes".to_owned());
+        };
         let format = caps
             .formats
             .iter()
             .copied()
             .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+            .unwrap_or(default_fmt);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -99,14 +407,13 @@ impl WgpuRenderer {
             width: w,
             height: h,
             present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Srgb,
         };
         surface.configure(&device, &config);
 
-        // Upload procedural pixel-art atlas texture.
         let atlas_bytes = build_procedural_atlas();
         let tex_size = wgpu::Extent3d {
             width: ATLAS_SIZE as u32,
@@ -114,7 +421,7 @@ impl WgpuRenderer {
             depth_or_array_layers: 1,
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("blockheads-atlas"),
+            label: Some("blockheads-atlas-512"),
             size: tex_size,
             mip_level_count: 1,
             sample_count: 1,
@@ -138,6 +445,7 @@ impl WgpuRenderer {
             },
             tex_size,
         );
+
         let tex_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("blockheads-nearest-sampler"),
@@ -225,13 +533,21 @@ impl WgpuRenderer {
             cache: None,
         });
 
-        let initial_cap = 32_768;
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("blockheads-vbuf"),
-            contents: bytemuck::cast_slice(&vec![Vertex::zeroed(); initial_cap]),
+            contents: bytemuck::cast_slice(&vec![Vertex::zeroed(); INITIAL_VERTEX_CAP]),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("blockheads-ibuf"),
+            contents: bytemuck::cast_slice(&vec![0_u32; INITIAL_INDEX_CAP]),
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        });
 
+        let viewport = Viewport {
+            width: w as f32,
+            height: h as f32,
+        };
         Ok(Self {
             surface,
             device,
@@ -240,9 +556,13 @@ impl WgpuRenderer {
             pipeline,
             bind_group,
             vertex_buffer,
-            vertex_capacity: initial_cap,
-            vertices: Vec::with_capacity(initial_cap),
+            vertex_capacity: INITIAL_VERTEX_CAP,
+            index_buffer,
+            index_capacity: INITIAL_INDEX_CAP,
+            batch: DrawBatch::new(viewport),
+            light_cache: CornerLightCache::new(),
             backend_name,
+            reduced_motion: false,
         })
     }
 
@@ -250,14 +570,28 @@ impl WgpuRenderer {
         self.backend_name
     }
 
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
-        let w = width.max(1);
-        let h = height.max(1);
+        let max_dim = self.device.limits().max_texture_dimension_2d.max(1);
+        let w = width.clamp(1, max_dim);
+        let h = height.clamp(1, max_dim);
         if self.config.width != w || self.config.height != h {
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
         }
+    }
+
+    pub fn tile_pixel_size(&self, zoom: f32) -> f32 {
+        let base = (self.config.height as f32 / 14.5).clamp(24.0, 56.0);
+        base * zoom.clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
     pub fn screen_to_world(&self, sim: &Simulation, norm_x: f32, norm_y: f32) -> (i32, i32) {
@@ -271,223 +605,83 @@ impl WgpuRenderer {
         (wx.floor() as i32, wy.floor() as i32)
     }
 
-    fn tile_pixel_size(&self, zoom: f32) -> f32 {
-        let base = (self.config.height as f32 / 14.5).clamp(24.0, 56.0);
-        base * zoom.clamp(0.65, 1.85)
-    }
-
     pub fn render(&mut self, sim: &Simulation) {
-        self.vertices.clear();
-        let w = self.config.width as f32;
-        let h = self.config.height as f32;
-        let tile_px = self.tile_pixel_size(sim.zoom);
-        let day_b = sim.day_brightness();
+        let viewport = Viewport {
+            width: self.config.width as f32,
+            height: self.config.height as f32,
+        };
+        let cam = CameraView {
+            viewport,
+            camera_x: sim.camera_x,
+            camera_y: sim.camera_y,
+            tile_px: self.tile_pixel_size(sim.zoom),
+        };
+        let params = RenderFrameParams {
+            day_brightness: sim.day_brightness(),
+            tick_accum: sim.tick_accum(),
+            reduced_motion: self.reduced_motion,
+        };
 
-        // 1. Sky gradient + Stars + Sun/Moon
-        self.push_sky(sim, w, h, day_b);
-
-        // Compute visible tile bounds
-        let half_cols = (w / tile_px * 0.5).ceil() as i32 + 2;
-        let half_rows = (h / tile_px * 0.5).ceil() as i32 + 2;
+        let half_cols = (viewport.width / cam.tile_px * 0.5).ceil() as i32 + 2;
+        let half_rows = (viewport.height / cam.tile_px * 0.5).ceil() as i32 + 2;
         let cam_tx = sim.camera_x.floor() as i32;
         let cam_ty = sim.camera_y.floor() as i32;
-        let min_y = (cam_ty - half_rows).max(0);
-        let max_y = (cam_ty + half_rows).min(WORLD_H as i32 - 1);
+        let bounds = VisibleBounds {
+            cam_tx,
+            half_cols,
+            min_y: (cam_ty - half_rows).max(0),
+            max_y: (cam_ty + half_rows).min(sim.world().height() as i32 - 1),
+        };
 
-        // 2.5D Oblique Extrusion vector (classic top-right depth bevel!)
-        let bev_x = tile_px * 0.19;
-        let bev_y = -tile_px * 0.19;
+        self.batch.begin(viewport);
+        self.light_cache
+            .populate(sim.world(), bounds, params.day_brightness);
 
-        // 2. Recessed Backwalls (cave stone/dirt & player wood shelter walls)
-        for ty in min_y..=max_y {
-            for rel_x in -half_cols..=half_cols {
-                let tx = cam_tx + rel_x;
-                let tile = sim.world.tile_at(tx, ty);
-                if tile.is_opaque() {
-                    continue;
-                }
-                let bw = sim.world.backwall_at(tx, ty);
-                let Some(cell) = cell_for_backwall(bw) else {
-                    continue;
-                };
-                let (sx, sy) = world_to_px(tx as f32, ty as f32, sim, w, h, tile_px);
-                let light = sim.world.light_rgb_at(tx, ty, day_b);
-                let color = [light[0] * 0.54, light[1] * 0.54, light[2] * 0.56, 1.0];
-                self.push_tex_quad(sx, sy, tile_px + 0.5, tile_px + 0.5, uv_for_cell(cell), color, w, h);
-            }
-        }
+        // Layer 1: Celestial sky dome, rotating stars, sun/moon, clouds & parallax.
+        push_celestial_sky(&mut self.batch, sim, &cam, &params);
+        // Layer 2: Recessed darkened backwalls.
+        push_backwalls_layer(&mut self.batch, sim, &cam, bounds, &self.light_cache);
+        // Layer 3: Receding 2.5D bevels (3a), opaque solid fronts (3b), translucent Ice fronts (3c).
+        push_solid_blocks_layer(
+            &mut self.batch,
+            sim,
+            &cam,
+            bounds,
+            &self.light_cache,
+            &params,
+        );
+        // Layer 4: Foreground non-solid props, windows, doors, crops, stations, wires & shafts.
+        push_props_and_overlays_layer(
+            &mut self.batch,
+            sim,
+            &cam,
+            bounds,
+            &self.light_cache,
+            &params,
+        );
+        // Layer 5: Translucent shimmering water front faces & wave crests over submerged props.
+        push_water_layer(
+            &mut self.batch,
+            sim,
+            &cam,
+            bounds,
+            &self.light_cache,
+            &params,
+        );
+        // Layer 6: Creatures, vehicles (with coupled cars), and articulated Blockheads.
+        push_entities_layer(&mut self.batch, sim, &cam, bounds, &params);
+        // Layer 7: Action queue markers, mining cracks, progress bars, dropped loot, particles.
+        push_overlays_layer(&mut self.batch, sim, &cam, bounds, &params);
 
-        // 3. 2.5D Oblique Extruded Solid Blocks (back-to-front: top -> bottom, left -> right)
-        for ty in min_y..=max_y {
-            for rel_x in -half_cols..=half_cols {
-                let tx = cam_tx + rel_x;
-                let tile = sim.world.tile_at(tx, ty);
-                if tile == TileId::Air {
-                    continue;
-                }
-                let (sx, sy) = world_to_px(tx as f32, ty as f32, sim, w, h, tile_px);
-                let light = sim.world.light_rgb_at(tx, ty, day_b);
+        self.upload_and_present();
+    }
 
-                if tile.is_solid() {
-                    // Top depth bevel when air/non-solid sits above
-                    if !sim.world.tile_at(tx, ty - 1).is_solid() {
-                        let top_uv = uv_for_cell(cell_for_tile_top(tile));
-                        let top_col = [
-                            (light[0] * 1.15).min(1.0),
-                            (light[1] * 1.15).min(1.0),
-                            (light[2] * 1.15).min(1.0),
-                            1.0,
-                        ];
-                        self.push_parallelogram(
-                            [sx, sy],
-                            [sx + tile_px, sy],
-                            [sx + tile_px + bev_x, sy + bev_y],
-                            [sx + bev_x, sy + bev_y],
-                            top_uv,
-                            top_col,
-                            w,
-                            h,
-                        );
-                    }
+    fn upload_and_present(&mut self) {
+        let vert_count = self.batch.vertices().len();
+        let idx_count = self.batch.indices().len();
 
-                    // Right-side depth bevel when air/non-solid sits to the right
-                    if !sim.world.tile_at(tx + 1, ty).is_solid() {
-                        let side_uv = uv_for_cell(cell_for_tile_front(tile));
-                        let side_col = [light[0] * 0.72, light[1] * 0.72, light[2] * 0.76, 1.0];
-                        self.push_parallelogram(
-                            [sx + tile_px, sy],
-                            [sx + tile_px + bev_x, sy + bev_y],
-                            [sx + tile_px + bev_x, sy + tile_px + bev_y],
-                            [sx + tile_px, sy + tile_px],
-                            side_uv,
-                            side_col,
-                            w,
-                            h,
-                        );
-                    }
-
-                    // Front face
-                    let front_uv = uv_for_cell(cell_for_tile_front(tile));
-                    self.push_tex_quad(
-                        sx,
-                        sy,
-                        tile_px + 0.4,
-                        tile_px + 0.4,
-                        front_uv,
-                        [light[0], light[1], light[2], 1.0],
-                        w,
-                        h,
-                    );
-                } else {
-                    // Non-solid props (trees, portal, stations, torches, ladders)
-                    let cell = cell_for_tile_front(tile);
-                    let mut col = [light[0], light[1], light[2], 1.0];
-                    if matches!(tile, TileId::Portal | TileId::Torch | TileId::Campfire | TileId::Furnace) {
-                        let flicker = 0.92 + 0.08 * (sim.tick_accum * 9.0 + tx as f32).sin();
-                        col = [flicker, flicker, flicker, 1.0];
-                    }
-                    self.push_tex_quad(sx, sy, tile_px, tile_px, uv_for_cell(cell), col, w, h);
-
-                    // Soft radial glow halo around Portal, Campfire, Torch
-                    if matches!(tile, TileId::Portal | TileId::Campfire | TileId::Torch) {
-                        let glow_col = if tile == TileId::Portal {
-                            [0.48, 0.78, 1.0, 0.22]
-                        } else {
-                            [1.0, 0.68, 0.24, 0.18]
-                        };
-                        let r = tile_px * 1.35;
-                        self.push_solid_quad(
-                            sx + tile_px * 0.5 - r * 0.5,
-                            sy + tile_px * 0.5 - r * 0.5,
-                            r,
-                            r,
-                            glow_col,
-                            w,
-                            h,
-                        );
-                    }
-                }
-            }
-        }
-
-        // 4. Creatures (Dodos, Scorpions, Cave Trolls)
-        for c in &sim.creatures {
-            let rel_x = shortest_dx(sim.camera_x, c.x);
-            if rel_x.abs() > half_cols as f32 + 1.0 {
-                continue;
-            }
-            let sx = w * 0.5 + rel_x * tile_px;
-            let sy = h * 0.5 + (c.y - sim.camera_y) * tile_px;
-            let light = sim.world.light_rgb_at(c.x.floor() as i32, c.y.floor() as i32, day_b);
-            self.push_creature(c.kind, sx, sy, tile_px, c.facing, c.hurt_flash > 0.0, sim.tick_accum, light, w, h);
-        }
-
-        // 5. The Blockhead character
-        self.push_player(sim, w, h, tile_px, day_b);
-
-        // 6. Action Queue outlines & Mining Progress Bar
-        for (idx, action) in sim.action_queue.iter().enumerate() {
-            let (tx, ty) = match *action {
-                QueuedAction::Move { tx, ty }
-                | QueuedAction::Mine { tx, ty }
-                | QueuedAction::Place { tx, ty, .. }
-                | QueuedAction::UseStation { tx, ty, .. } => (tx, ty),
-                QueuedAction::Attack { creature_id } => {
-                    if let Some(c) = sim.creatures.iter().find(|c| c.id == creature_id) {
-                        (c.x.floor() as i32, c.y.floor() as i32)
-                    } else {
-                        continue;
-                    }
-                }
-            };
-            let rel_x = shortest_dx(sim.camera_x, tx as f32);
-            if rel_x.abs() > half_cols as f32 + 2.0 {
-                continue;
-            }
-            let sx = w * 0.5 + rel_x * tile_px;
-            let sy = h * 0.5 + (ty as f32 - sim.camera_y) * tile_px;
-            let border = if idx == 0 {
-                [0.98, 0.82, 0.24, 0.95]
-            } else {
-                [0.95, 0.92, 0.72, 0.55]
-            };
-            let t = (tile_px * 0.09).max(2.0);
-            self.push_solid_quad(sx, sy, tile_px, t, border, w, h);
-            self.push_solid_quad(sx, sy + tile_px - t, tile_px, t, border, w, h);
-            self.push_solid_quad(sx, sy, t, tile_px, border, w, h);
-            self.push_solid_quad(sx + tile_px - t, sy, t, tile_px, border, w, h);
-
-            if idx == 0 && sim.work_progress > 0.01 {
-                let prog = sim.work_progress.clamp(0.0, 1.0);
-                self.push_solid_quad(sx + 2.0, sy + tile_px - 7.0, tile_px - 4.0, 5.0, [0.08, 0.09, 0.12, 0.85], w, h);
-                self.push_solid_quad(sx + 3.0, sy + tile_px - 6.0, (tile_px - 6.0) * prog, 3.0, [0.98, 0.78, 0.22, 1.0], w, h);
-            }
-        }
-
-        // 7. Particles
-        for p in &sim.particles {
-            let rel_x = shortest_dx(sim.camera_x, p.x);
-            if rel_x.abs() > half_cols as f32 + 1.0 {
-                continue;
-            }
-            let sx = w * 0.5 + rel_x * tile_px;
-            let sy = h * 0.5 + (p.y - sim.camera_y) * tile_px;
-            let sz = p.size * tile_px;
-            let alpha = (p.life / p.max_life).clamp(0.0, 1.0);
-            self.push_solid_quad(
-                sx - sz * 0.5,
-                sy - sz * 0.5,
-                sz,
-                sz,
-                [p.color[0], p.color[1], p.color[2], alpha],
-                w,
-                h,
-            );
-        }
-
-        // Grow GPU vertex buffer if needed
-        if self.vertices.len() > self.vertex_capacity {
-            let new_cap = (self.vertices.len().next_power_of_two()).max(self.vertex_capacity * 2);
+        if vert_count > self.vertex_capacity {
+            let new_cap = vert_count.next_power_of_two().max(self.vertex_capacity * 2);
             self.vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("blockheads-vbuf-grown"),
                 size: (new_cap * std::mem::size_of::<Vertex>()) as wgpu::BufferAddress,
@@ -496,10 +690,28 @@ impl WgpuRenderer {
             });
             self.vertex_capacity = new_cap;
         }
+        if idx_count > self.index_capacity {
+            let new_cap = idx_count.next_power_of_two().max(self.index_capacity * 2);
+            self.index_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("blockheads-ibuf-grown"),
+                size: (new_cap * std::mem::size_of::<u32>()) as wgpu::BufferAddress,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.index_capacity = new_cap;
+        }
 
-        if !self.vertices.is_empty() {
-            self.queue
-                .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&self.vertices));
+        if idx_count > 0 {
+            self.queue.write_buffer(
+                &self.vertex_buffer,
+                0,
+                bytemuck::cast_slice(self.batch.vertices()),
+            );
+            self.queue.write_buffer(
+                &self.index_buffer,
+                0,
+                bytemuck::cast_slice(self.batch.indices()),
+            );
         }
 
         let frame = match self.surface.get_current_texture() {
@@ -529,9 +741,9 @@ impl WgpuRenderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.08,
-                            g: 0.11,
-                            b: 0.16,
+                            r: 0.06,
+                            g: 0.09,
+                            b: 0.14,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -544,236 +756,1251 @@ impl WgpuRenderer {
                 multiview_mask: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.draw(0..(self.vertices.len() as u32), 0..1);
+            if idx_count > 0 {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+                pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..(idx_count as u32), 0, 0..1);
+            }
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(frame);
     }
+}
 
-    fn push_sky(&mut self, sim: &Simulation, w: f32, h: f32, day_b: f32) {
-        // Interpolate zenith & horizon sky colors smoothly across midnight/dawn/noon/dusk.
-        let dusk_peak = (1.0 - ((day_b - 0.35).abs() * 3.0).min(1.0)).max(0.0);
-        let top = [
-            lerp(0.05, 0.30, day_b) + dusk_peak * 0.12,
-            lerp(0.07, 0.56, day_b) + dusk_peak * 0.04,
-            lerp(0.14, 0.88, day_b) - dusk_peak * 0.10,
-            1.0,
-        ];
-        let bot = [
-            lerp(0.09, 0.64, day_b) + dusk_peak * 0.28,
-            lerp(0.11, 0.80, day_b) + dusk_peak * 0.10,
-            lerp(0.20, 0.94, day_b) - dusk_peak * 0.18,
-            1.0,
-        ];
-        let white_uv = uv_for_cell(0);
-        let u0 = white_uv[0];
-        let v0 = white_uv[1];
-        let tl = Vertex { pos: [-1.0, 1.0], uv: [u0, v0], color: top };
-        let tr = Vertex { pos: [1.0, 1.0], uv: [u0, v0], color: top };
-        let br = Vertex { pos: [1.0, -1.0], uv: [u0, v0], color: bot };
-        let bl = Vertex { pos: [-1.0, -1.0], uv: [u0, v0], color: bot };
-        self.vertices.extend_from_slice(&[tl, tr, br, tl, br, bl]);
+#[cfg(target_arch = "wasm32")]
+fn create_canvas_surface(
+    instance: &wgpu::Instance,
+    canvas: HtmlCanvasElement,
+) -> Result<wgpu::Surface<'static>, String> {
+    instance
+        .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+        .map_err(|e| format!("failed to create wgpu surface: {e:?}"))
+}
 
-        // Stars at night (hashed scatter across upper sky)
-        if day_b < 0.45 {
-            let alpha = ((0.45 - day_b) / 0.45).clamp(0.0, 1.0);
-            for i in 0_u32..32 {
-                let hx = i.wrapping_mul(2_654_435_761) ^ 0x5A17_93E1;
-                let hy = i.wrapping_mul(2_246_822_519) ^ 0x1F3B_7C29;
-                let sx = ((hx & 0xFFFF) as f32 / 65535.0) * w;
-                let sy = ((hy & 0xFFFF) as f32 / 65535.0) * (h * 0.52);
-                let tw = 0.6 + 0.4 * (sim.tick_accum * 2.4 + i as f32).sin();
-                self.push_solid_quad(sx, sy, 2.5, 2.5, [0.95, 0.96, 1.0, alpha * tw], w, h);
+#[cfg(not(target_arch = "wasm32"))]
+fn create_canvas_surface(
+    instance: &wgpu::Instance,
+    canvas: HtmlCanvasElement,
+) -> Result<wgpu::Surface<'static>, String> {
+    let _ = (instance, canvas);
+    Err("HTML canvas surface is only supported on wasm32".to_owned())
+}
+
+fn shade_corner(sample: CornerSample, gain: [f32; 3], ao_strength: f32, alpha: f32) -> [f32; 4] {
+    let ao = 1.0 - (1.0 - sample.ao) * ao_strength;
+    [
+        (sample.rgb[0] * gain[0] * ao).clamp(0.0, 1.08),
+        (sample.rgb[1] * gain[1] * ao).clamp(0.0, 1.08),
+        (sample.rgb[2] * gain[2] * ao).clamp(0.0, 1.08),
+        alpha,
+    ]
+}
+
+fn shade_quad_corners(
+    corners: [CornerSample; 4],
+    gain: [f32; 3],
+    ao_strength: f32,
+    alpha: f32,
+) -> CornerColors {
+    CornerColors {
+        tl: shade_corner(corners[0], gain, ao_strength, alpha),
+        tr: shade_corner(corners[1], gain, ao_strength, alpha),
+        br: shade_corner(corners[2], gain, ao_strength, alpha),
+        bl: shade_corner(corners[3], gain, ao_strength, alpha),
+    }
+}
+
+fn apply_emissive_floor(mut colors: CornerColors, floor_rgb: [f32; 3]) -> CornerColors {
+    let raise = |c: &mut [f32; 4]| {
+        c[0] = c[0].max(floor_rgb[0]);
+        c[1] = c[1].max(floor_rgb[1]);
+        c[2] = c[2].max(floor_rgb[2]);
+    };
+    raise(&mut colors.tl);
+    raise(&mut colors.tr);
+    raise(&mut colors.br);
+    raise(&mut colors.bl);
+    colors
+}
+
+fn push_backwalls_layer(
+    batch: &mut DrawBatch,
+    sim: &Simulation,
+    cam: &CameraView,
+    bounds: VisibleBounds,
+    cache: &CornerLightCache,
+) {
+    let world = sim.world();
+    let tile_px = cam.tile_px;
+    for ty in bounds.min_y..=bounds.max_y {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            if world.tile_at(tx, ty).is_opaque() {
+                continue;
             }
-        }
-
-        // Orbiting Sun & Moon
-        let angle = (sim.time_of_day - 0.25) * TAU;
-        let sun_x = w * (0.5 - angle.cos() * 0.40);
-        let sun_y = h * (0.42 - angle.sin() * 0.34);
-        if angle.sin() > -0.15 {
-            self.push_solid_quad(sun_x - 16.0, sun_y - 16.0, 32.0, 32.0, [1.0, 0.88, 0.42, 0.26], w, h);
-            self.push_solid_quad(sun_x - 10.0, sun_y - 10.0, 20.0, 20.0, [1.0, 0.94, 0.62, 1.0], w, h);
-        } else {
-            let moon_x = w * (0.5 + angle.cos() * 0.40);
-            let moon_y = h * (0.42 + angle.sin() * 0.34);
-            self.push_solid_quad(moon_x - 9.0, moon_y - 9.0, 18.0, 18.0, [0.88, 0.92, 1.0, 0.92], w, h);
-        }
-    }
-
-    fn push_player(&mut self, sim: &Simulation, w: f32, h: f32, tile_px: f32, day_b: f32) {
-        let rel_x = shortest_dx(sim.camera_x, sim.player.x);
-        let cx = w * 0.5 + rel_x * tile_px;
-        let fy = h * 0.5 + (sim.player.y - sim.camera_y) * tile_px;
-        let light = sim
-            .world
-            .light_rgb_at(sim.player.x.floor() as i32, sim.player.y.floor() as i32, day_b);
-        let l = |r: f32, g: f32, b: f32| [r * light[0], g * light[1], b * light[2], 1.0];
-
-        if sim.player.sleeping {
-            // Tucked sleeping silhouette + floating Zzz
-            self.push_solid_quad(cx - tile_px * 0.55, fy - tile_px * 0.42, tile_px * 1.1, tile_px * 0.34, l(0.76, 0.24, 0.28), w, h);
-            self.push_solid_quad(cx - tile_px * 0.60, fy - tile_px * 0.52, tile_px * 0.36, tile_px * 0.36, l(0.95, 0.78, 0.62), w, h);
-            let bob = (sim.tick_accum * 2.5).sin() * tile_px * 0.14;
-            self.push_solid_quad(cx + tile_px * 0.15, fy - tile_px * 1.0 + bob, tile_px * 0.22, tile_px * 0.22, [0.95, 0.97, 1.0, 0.85], w, h);
-            return;
-        }
-
-        let stride = if sim.player.vx.abs() > 0.2 {
-            sim.player.anim_phase.sin() * tile_px * 0.16
-        } else {
-            0.0
-        };
-        let tunic = if sim.player.has_fur_coat {
-            l(0.46, 0.32, 0.22)
-        } else {
-            l(0.24, 0.48, 0.78)
-        };
-        let pants = l(0.28, 0.32, 0.40);
-        let skin = l(0.95, 0.77, 0.60);
-        let hair = l(0.32, 0.20, 0.12);
-
-        // Legs
-        let leg_w = tile_px * 0.22;
-        let leg_h = tile_px * 0.48;
-        self.push_solid_quad(cx - leg_w - 1.0 + stride * 0.6, fy - leg_h, leg_w, leg_h, pants, w, h);
-        self.push_solid_quad(cx + 1.0 - stride * 0.6, fy - leg_h, leg_w, leg_h, pants, w, h);
-
-        // Torso (chunky classic Blockhead tunic)
-        let body_w = tile_px * 0.54;
-        let body_h = tile_px * 0.58;
-        let body_y = fy - leg_h - body_h + 1.0;
-        self.push_solid_quad(cx - body_w * 0.5, body_y, body_w, body_h, tunic, w, h);
-
-        // Classic big square Blockhead head
-        let head_sz = tile_px * 0.56;
-        let head_y = body_y - head_sz + 1.0;
-        self.push_solid_quad(cx - head_sz * 0.5, head_y, head_sz, head_sz, skin, w, h);
-        self.push_solid_quad(cx - head_sz * 0.5, head_y, head_sz, head_sz * 0.28, hair, w, h);
-
-        // Eyes facing movement/work direction
-        let eye_x = cx + sim.player.facing * head_sz * 0.16;
-        let eye_sz = (tile_px * 0.09).max(2.0);
-        self.push_solid_quad(eye_x - eye_sz * 0.5, head_y + head_sz * 0.42, eye_sz, eye_sz, [0.12, 0.12, 0.15, 1.0], w, h);
-
-        // Swinging arm & tool
-        let swing = sim.player.swing_phase.sin() * tile_px * 0.24;
-        let arm_x = cx + sim.player.facing * body_w * 0.42;
-        let arm_y = body_y + body_h * 0.15 - swing.abs() * 0.4;
-        self.push_solid_quad(arm_x - tile_px * 0.1, arm_y, tile_px * 0.2, tile_px * 0.42, skin, w, h);
-        if sim.work_progress > 0.01 {
-            let tip_x = arm_x + sim.player.facing * (tile_px * 0.26 + swing * 0.5);
-            let tip_y = arm_y - tile_px * 0.06 + swing * 0.4;
-            self.push_solid_quad(tip_x - tile_px * 0.08, tip_y, tile_px * 0.24, tile_px * 0.12, l(0.76, 0.80, 0.86), w, h);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_creature(
-        &mut self,
-        kind: CreatureKind,
-        cx: f32,
-        ty_top: f32,
-        tile_px: f32,
-        facing: f32,
-        hurt: bool,
-        time: f32,
-        light: [f32; 3],
-        w: f32,
-        h: f32,
-    ) {
-        let fy = ty_top + tile_px;
-        let tint = |r: f32, g: f32, b: f32| {
-            if hurt {
-                [1.0, 0.35, 0.35, 1.0]
+            let bw = world.backwall_at(tx, ty);
+            let Some(cell) = cell_for_backwall(bw) else {
+                continue;
+            };
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let corners = cache.tile_corners(tx, ty);
+            let (colors, pad) = if bw == BackwallId::GlassWall {
+                (
+                    shade_quad_corners(corners, [0.84, 0.88, 0.94], 0.50, 0.44),
+                    0.0,
+                )
             } else {
-                [r * light[0], g * light[1], b * light[2], 1.0]
-            }
-        };
-        let bob = (time * 4.0 + cx * 0.05).sin().abs() * tile_px * 0.06;
+                (
+                    shade_quad_corners(corners, [0.54, 0.54, 0.56], 1.0, 1.0),
+                    0.5,
+                )
+            };
+            batch.push_quad_lit(
+                QuadSpec {
+                    rect: ScreenRect {
+                        x: sx,
+                        y: sy,
+                        w: tile_px + pad,
+                        h: tile_px + pad,
+                    },
+                    uv: uv_for_cell(cell).as_array(),
+                },
+                colors,
+            );
+        }
+    }
+}
 
-        match kind {
-            CreatureKind::Dodo => {
-                // Plump classic Blockheads Dodo bird
-                let bw = tile_px * 0.68;
-                let bh = tile_px * 0.46;
-                self.push_solid_quad(cx - bw * 0.5, fy - bh - tile_px * 0.20 - bob, bw, bh, tint(0.46, 0.54, 0.62), w, h);
-                self.push_solid_quad(cx + facing * bw * 0.36 - tile_px * 0.14, fy - bh - tile_px * 0.44 - bob, tile_px * 0.30, tile_px * 0.30, tint(0.56, 0.64, 0.72), w, h);
-                self.push_solid_quad(cx + facing * bw * 0.62 - tile_px * 0.06, fy - bh - tile_px * 0.32 - bob, tile_px * 0.20, tile_px * 0.12, tint(0.92, 0.74, 0.26), w, h);
-                self.push_solid_quad(cx - tile_px * 0.14, fy - tile_px * 0.22, tile_px * 0.08, tile_px * 0.22, tint(0.86, 0.64, 0.22), w, h);
-                self.push_solid_quad(cx + tile_px * 0.08, fy - tile_px * 0.22, tile_px * 0.08, tile_px * 0.22, tint(0.86, 0.64, 0.22), w, h);
-            }
-            CreatureKind::Scorpion => {
-                let bw = tile_px * 0.74;
-                let bh = tile_px * 0.28;
-                self.push_solid_quad(cx - bw * 0.5, fy - bh - tile_px * 0.08, bw, bh, tint(0.68, 0.44, 0.18), w, h);
-                self.push_solid_quad(cx - facing * bw * 0.46, fy - bh - tile_px * 0.42, tile_px * 0.16, tile_px * 0.40, tint(0.54, 0.32, 0.14), w, h);
-                self.push_solid_quad(cx - facing * bw * 0.32, fy - bh - tile_px * 0.48, tile_px * 0.18, tile_px * 0.14, tint(0.92, 0.24, 0.22), w, h);
-            }
-            CreatureKind::CaveTroll => {
-                // Big mossy subterranean Cave Troll with glowing amber eyes
-                let bw = tile_px * 0.86;
-                let bh = tile_px * 1.15;
-                self.push_solid_quad(cx - bw * 0.5, fy - bh - bob, bw, bh, tint(0.28, 0.42, 0.38), w, h);
-                self.push_solid_quad(cx - bw * 0.38, fy - bh - tile_px * 0.36 - bob, bw * 0.76, tile_px * 0.44, tint(0.34, 0.50, 0.44), w, h);
-                self.push_solid_quad(cx + facing * tile_px * 0.12, fy - bh - tile_px * 0.22 - bob, tile_px * 0.14, tile_px * 0.12, [1.0, 0.78, 0.20, 1.0], w, h);
+fn is_open_water_surface(world: &World, tx: i32, ty: i32) -> bool {
+    world.fluid_level_at(tx, ty - 1) == 0 && !world.tile_at(tx, ty - 1).is_solid()
+}
+
+fn push_solid_blocks_layer(
+    batch: &mut DrawBatch,
+    sim: &Simulation,
+    cam: &CameraView,
+    bounds: VisibleBounds,
+    cache: &CornerLightCache,
+    params: &RenderFrameParams,
+) {
+    let world = sim.world();
+    let tile_px = cam.tile_px;
+    let bev_x = tile_px * 0.19;
+    let bev_y = -tile_px * 0.19;
+
+    // Subpass 3a: All receding 2.5D top & right bevels (opaque solids, Ice, and Water surface)
+    // strictly bottom-to-top, left-to-right, before all front faces and Layer 4 props.
+    for ty in (bounds.min_y..=bounds.max_y).rev() {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            let tile = world.tile_at(tx, ty);
+            let level = world.fluid_level_at(tx, ty);
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let corners = cache.tile_corners(tx, ty);
+
+            if tile.is_opaque() {
+                if !world.tile_at(tx, ty - 1).is_opaque() {
+                    let top_uv = uv_for_cell(cell_for_tile_top(tile)).as_array();
+                    let front_tl = shade_corner(corners[0], [1.14, 1.14, 1.12], 0.85, 1.0);
+                    let front_tr = shade_corner(corners[1], [1.14, 1.14, 1.12], 0.85, 1.0);
+                    let mut back_tr = shade_corner(corners[1], [1.20, 1.20, 1.18], 0.55, 1.0);
+                    let mut back_tl = shade_corner(corners[0], [1.20, 1.20, 1.18], 0.55, 1.0);
+                    if world.tile_at(tx - 1, ty - 1).is_opaque() {
+                        back_tl[0] *= 0.86;
+                        back_tl[1] *= 0.86;
+                        back_tl[2] *= 0.86;
+                    }
+                    if world.tile_at(tx + 1, ty - 1).is_opaque() {
+                        back_tr[0] *= 0.86;
+                        back_tr[1] *= 0.86;
+                        back_tr[2] *= 0.86;
+                    }
+                    batch.push_parallelogram_lit(
+                        ParallelogramSpec {
+                            corners: [
+                                [sx, sy],
+                                [sx + tile_px, sy],
+                                [sx + tile_px + bev_x, sy + bev_y],
+                                [sx + bev_x, sy + bev_y],
+                            ],
+                            uv: top_uv,
+                        },
+                        CornerColors {
+                            tl: front_tl,
+                            tr: front_tr,
+                            br: back_tr,
+                            bl: back_tl,
+                        },
+                    );
+                }
+
+                if !world.tile_at(tx + 1, ty).is_opaque() {
+                    let side_uv =
+                        uv_for_cell(cell_for_tile_front(tile, false, false, false, false))
+                            .as_array();
+                    let f_tr = shade_corner(corners[1], [0.74, 0.74, 0.78], 0.90, 1.0);
+                    let b_tr = shade_corner(corners[1], [0.60, 0.60, 0.65], 1.00, 1.0);
+                    let b_br = shade_corner(corners[2], [0.60, 0.60, 0.65], 1.00, 1.0);
+                    let f_br = shade_corner(corners[2], [0.74, 0.74, 0.78], 0.90, 1.0);
+                    batch.push_parallelogram_lit(
+                        ParallelogramSpec {
+                            corners: [
+                                [sx + tile_px, sy],
+                                [sx + tile_px + bev_x, sy + bev_y],
+                                [sx + tile_px + bev_x, sy + tile_px + bev_y],
+                                [sx + tile_px, sy + tile_px],
+                            ],
+                            uv: side_uv,
+                        },
+                        CornerColors {
+                            tl: f_tr,
+                            tr: b_tr,
+                            br: b_br,
+                            bl: f_br,
+                        },
+                    );
+                }
+            } else if tile == TileId::Ice {
+                let above = world.tile_at(tx, ty - 1);
+                if !above.is_opaque() && above != TileId::Ice {
+                    let c_tl = shade_corner(corners[0], [1.08, 1.12, 1.16], 0.40, 0.74);
+                    let c_tr = shade_corner(corners[1], [1.08, 1.12, 1.16], 0.40, 0.74);
+                    batch.push_parallelogram_lit(
+                        ParallelogramSpec {
+                            corners: [
+                                [sx, sy],
+                                [sx + tile_px, sy],
+                                [sx + tile_px + bev_x, sy + bev_y],
+                                [sx + bev_x, sy + bev_y],
+                            ],
+                            uv: uv_for_cell(AtlasCell::IceTop).as_array(),
+                        },
+                        CornerColors {
+                            tl: c_tl,
+                            tr: c_tr,
+                            br: c_tr,
+                            bl: c_tl,
+                        },
+                    );
+                }
+                let right = world.tile_at(tx + 1, ty);
+                if !right.is_opaque() && right != TileId::Ice {
+                    let c_tr = shade_corner(corners[1], [0.80, 0.88, 0.96], 0.50, 0.72);
+                    let c_br = shade_corner(corners[2], [0.80, 0.88, 0.96], 0.50, 0.72);
+                    batch.push_parallelogram_lit(
+                        ParallelogramSpec {
+                            corners: [
+                                [sx + tile_px, sy],
+                                [sx + tile_px + bev_x, sy + bev_y],
+                                [sx + tile_px + bev_x, sy + tile_px + bev_y],
+                                [sx + tile_px, sy + tile_px],
+                            ],
+                            uv: uv_for_cell(AtlasCell::Ice).as_array(),
+                        },
+                        CornerColors {
+                            tl: c_tr,
+                            tr: c_tr,
+                            br: c_br,
+                            bl: c_br,
+                        },
+                    );
+                }
+            } else if level > 0 && is_open_water_surface(world, tx, ty) {
+                let frac = (level as f32 / 8.0).clamp(0.125, 1.0);
+                let fill_h = tile_px * frac;
+                let y_top = sy + tile_px - fill_h;
+                let top_col = shade_corner(corners[0], [1.05, 1.10, 1.15], 0.35, 0.56);
+                let top_col_r = shade_corner(corners[1], [1.05, 1.10, 1.15], 0.35, 0.56);
+                batch.push_parallelogram_lit(
+                    ParallelogramSpec {
+                        corners: [
+                            [sx, y_top],
+                            [sx + tile_px, y_top],
+                            [sx + tile_px + bev_x, y_top + bev_y],
+                            [sx + bev_x, y_top + bev_y],
+                        ],
+                        uv: uv_for_cell(AtlasCell::WaterSurface).as_array(),
+                    },
+                    CornerColors {
+                        tl: top_col,
+                        tr: top_col_r,
+                        br: top_col_r,
+                        bl: top_col,
+                    },
+                );
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn push_solid_quad(&mut self, x: f32, y: f32, qw: f32, qh: f32, color: [f32; 4], w: f32, h: f32) {
-        self.push_tex_quad(x, y, qw, qh, uv_for_cell(0), color, w, h);
+    // Subpass 3b: All opaque solid front faces strictly after bevels.
+    for ty in bounds.min_y..=bounds.max_y {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            let tile = world.tile_at(tx, ty);
+            if !tile.is_opaque() {
+                continue;
+            }
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let corners = cache.tile_corners(tx, ty);
+            let mut colors = shade_quad_corners(corners, [1.0, 1.0, 1.0], 1.0, 1.0);
+            if tile.light_emission() > 0 {
+                let tile_rgb = world.light_rgb_at(tx, ty, params.day_brightness);
+                colors = apply_emissive_floor(
+                    colors,
+                    [tile_rgb[0] * 0.78, tile_rgb[1] * 0.78, tile_rgb[2] * 0.78],
+                );
+            }
+            let front_uv =
+                uv_for_cell(cell_for_tile_front(tile, false, false, false, false)).as_array();
+            batch.push_quad_lit(
+                QuadSpec {
+                    rect: ScreenRect {
+                        x: sx,
+                        y: sy,
+                        w: tile_px + 0.4,
+                        h: tile_px + 0.4,
+                    },
+                    uv: front_uv,
+                },
+                colors,
+            );
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn push_tex_quad(&mut self, x: f32, y: f32, qw: f32, qh: f32, uv: [f32; 4], color: [f32; 4], w: f32, h: f32) {
-        let p0 = px_to_ndc(x, y, w, h);
-        let p1 = px_to_ndc(x + qw, y, w, h);
-        let p2 = px_to_ndc(x + qw, y + qh, w, h);
-        let p3 = px_to_ndc(x, y + qh, w, h);
-        let v0 = Vertex { pos: p0, uv: [uv[0], uv[1]], color };
-        let v1 = Vertex { pos: p1, uv: [uv[2], uv[1]], color };
-        let v2 = Vertex { pos: p2, uv: [uv[2], uv[3]], color };
-        let v3 = Vertex { pos: p3, uv: [uv[0], uv[3]], color };
-        self.vertices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_parallelogram(
-        &mut self,
-        a: [f32; 2],
-        b: [f32; 2],
-        c: [f32; 2],
-        d: [f32; 2],
-        uv: [f32; 4],
-        color: [f32; 4],
-        w: f32,
-        h: f32,
-    ) {
-        let v0 = Vertex { pos: px_to_ndc(a[0], a[1], w, h), uv: [uv[0], uv[1]], color };
-        let v1 = Vertex { pos: px_to_ndc(b[0], b[1], w, h), uv: [uv[2], uv[1]], color };
-        let v2 = Vertex { pos: px_to_ndc(c[0], c[1], w, h), uv: [uv[2], uv[3]], color };
-        let v3 = Vertex { pos: px_to_ndc(d[0], d[1], w, h), uv: [uv[0], uv[3]], color };
-        self.vertices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
+    // Subpass 3c: Translucent solid Ice front faces strictly after opaque solids and before Layer 4.
+    for ty in bounds.min_y..=bounds.max_y {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            if world.tile_at(tx, ty) != TileId::Ice {
+                continue;
+            }
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let corners = cache.tile_corners(tx, ty);
+            let colors = shade_quad_corners(corners, [0.96, 1.00, 1.04], 0.45, 0.80);
+            batch.push_quad_lit(
+                QuadSpec {
+                    rect: ScreenRect {
+                        x: sx,
+                        y: sy,
+                        w: tile_px,
+                        h: tile_px,
+                    },
+                    uv: uv_for_cell(AtlasCell::Ice).as_array(),
+                },
+                colors,
+            );
+        }
     }
 }
 
-fn world_to_px(wx: f32, wy: f32, sim: &Simulation, w: f32, h: f32, tile_px: f32) -> (f32, f32) {
-    let rel_x = shortest_dx(sim.camera_x, wx);
-    let sx = w * 0.5 + rel_x * tile_px;
-    let sy = h * 0.5 + (wy - sim.camera_y) * tile_px;
-    (sx, sy)
+fn push_props_and_overlays_layer(
+    batch: &mut DrawBatch,
+    sim: &Simulation,
+    cam: &CameraView,
+    bounds: VisibleBounds,
+    cache: &CornerLightCache,
+    params: &RenderFrameParams,
+) {
+    let world = sim.world();
+    let power_grid = sim.power_grid();
+    let tile_px = cam.tile_px;
+    let glow_uv = uv_for_cell(AtlasCell::SkyRadialGlow).as_array();
+
+    for ty in bounds.min_y..=bounds.max_y {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            let tile = world.tile_at(tx, ty);
+            let norm = TilePos::new(world.wrap_x(tx) as i32, ty);
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let has_wire = world.has_wire_at(tx, ty);
+            let wire_powered = world.wire_powered_at(tx, ty);
+            let concealed_shaft = world.is_concealed_elevator_shaft_at(tx, ty);
+
+            if tile != TileId::Air
+                && tile != TileId::Water
+                && tile != TileId::Ice
+                && !tile.is_opaque()
+            {
+                let open = world.door_states.get(&norm).is_some_and(|d| d.open);
+                let active_gen = match tile {
+                    TileId::SolarPanel => params.day_brightness > 0.25 && world.sky_light_at(tx, ty) >= 8,
+                    TileId::SteamGenerator => {
+                        power_grid.steam_generators.get(&norm).is_some_and(|g| g.is_running)
+                    }
+                    TileId::Flywheel => {
+                        power_grid.flywheels.get(&norm).is_some_and(|f| f.charge > 1.0)
+                    }
+                    _ => false,
+                };
+                let powered = if tile == TileId::ElevatorShaft {
+                    world.elevator_powered_at(tx, ty)
+                } else {
+                    wire_powered || world.elevator_powered_at(tx, ty)
+                };
+
+                let cell = cell_for_tile_front(tile, open, powered, active_gen, false);
+                let corners = cache.tile_corners(tx, ty);
+                let mut colors = shade_quad_corners(corners, [1.0, 1.0, 1.0], 0.50, 1.0);
+
+                let station_state = world.stations.get(&norm);
+                let station_burning = station_state.is_some_and(|st| {
+                    st.active_job.is_some()
+                        || (st.kind.requires_fuel() && st.fuel_units > 0.05)
+                });
+                let is_emissive = tile.light_emission() > 0 || station_burning;
+                if is_emissive {
+                    let flicker = if params.reduced_motion {
+                        1.0
+                    } else {
+                        0.94 + 0.06 * (params.tick_accum * 8.5 + tx as f32 * 1.7 + ty as f32).sin()
+                    };
+                    colors = apply_emissive_floor(colors, [0.92 * flicker, 0.92 * flicker, 0.92 * flicker]);
+                }
+
+                // Scale growing crops smoothly from tile bottom according to PlantState.stage.
+                let mut rect = ScreenRect {
+                    x: sx,
+                    y: sy,
+                    w: tile_px,
+                    h: tile_px,
+                };
+                if matches!(
+                    tile,
+                    TileId::FlaxCrop
+                        | TileId::CarrotCrop
+                        | TileId::CoffeePlant
+                        | TileId::AppleSapling
+                        | TileId::PineSapling
+                        | TileId::PalmSapling
+                ) && let Some(plant) = world.plants.get(&norm)
+                {
+                    let scale = match plant.stage {
+                        0 => 0.55,
+                        1 => 0.72,
+                        2 => 0.88,
+                        _ => 1.0,
+                    };
+                    let h = tile_px * scale;
+                    let w = tile_px * (0.76 + 0.24 * scale);
+                    rect = ScreenRect {
+                        x: sx + (tile_px - w) * 0.5,
+                        y: sy + (tile_px - h),
+                        w,
+                        h,
+                    };
+                }
+
+                batch.push_quad_lit(
+                    QuadSpec {
+                        rect,
+                        uv: uv_for_cell(cell).as_array(),
+                    },
+                    colors,
+                );
+
+                // Portal & TradePortal upgrade-level gem sigil + upgraded bench pip.
+                if matches!(tile, TileId::Portal | TileId::TradePortal) {
+                    let level = world.station_level_at(norm);
+                    let tint = portal_level_tint(level);
+                    batch.push_quad(
+                        QuadSpec {
+                            rect: ScreenRect {
+                                x: sx,
+                                y: sy - tile_px * 0.14,
+                                w: tile_px,
+                                h: tile_px,
+                            },
+                            uv: uv_for_cell(AtlasCell::PortalLevelAura).as_array(),
+                        },
+                        [tint[0], tint[1], tint[2], 0.94],
+                    );
+                } else if let Some(st) = station_state {
+                    if st.level > 1 {
+                        let tint = portal_level_tint(st.level);
+                        let pip = (tile_px * 0.16).max(3.5);
+                        batch.push_colored_quad(
+                            ScreenRect {
+                                x: sx + tile_px * 0.08,
+                                y: sy + tile_px * 0.08,
+                                w: pip,
+                                h: pip,
+                            },
+                            [tint[0], tint[1], tint[2], 0.95],
+                        );
+                    }
+                    if st.kind.requires_electricity() {
+                        let badge = if wire_powered {
+                            AtlasCell::ElectricActiveBadge
+                        } else {
+                            AtlasCell::ElectricUnpoweredBadge
+                        };
+                        let pulse = if wire_powered && !params.reduced_motion {
+                            0.85 + 0.15 * (params.tick_accum * 5.0 + tx as f32).sin()
+                        } else {
+                            0.95
+                        };
+                        batch.push_quad(
+                            QuadSpec {
+                                rect: ScreenRect {
+                                    x: sx,
+                                    y: sy,
+                                    w: tile_px,
+                                    h: tile_px,
+                                },
+                                uv: uv_for_cell(badge).as_array(),
+                            },
+                            [1.0, 1.0, 1.0, pulse],
+                        );
+                    }
+                }
+
+                // Soft Gaussian glow halos on light emitters.
+                if matches!(
+                    tile,
+                    TileId::Portal
+                        | TileId::TradePortal
+                        | TileId::Torch
+                        | TileId::IceTorch
+                        | TileId::Lantern
+                        | TileId::OilLantern
+                        | TileId::Campfire
+                        | TileId::PortalChest
+                ) || station_burning
+                {
+                    let pulse = if params.reduced_motion {
+                        1.0
+                    } else {
+                        0.93 + 0.07 * (params.tick_accum * 7.0 + tx as f32).sin()
+                    };
+                    let glow_col = if tile.is_cool_light() || matches!(tile, TileId::Portal | TileId::PortalChest) {
+                        [0.52, 0.84, 1.0, 0.24 * pulse]
+                    } else if tile == TileId::TradePortal {
+                        [0.44, 0.96, 0.68, 0.24 * pulse]
+                    } else {
+                        [1.0, 0.72, 0.28, 0.22 * pulse]
+                    };
+                    let radius = tile_px * 1.65;
+                    batch.push_quad(
+                        QuadSpec {
+                            rect: ScreenRect {
+                                x: sx + tile_px * 0.5 - radius * 0.5,
+                                y: sy + tile_px * 0.5 - radius * 0.5,
+                                w: radius,
+                                h: radius,
+                            },
+                            uv: glow_uv,
+                        },
+                        glow_col,
+                    );
+                }
+            }
+
+            // Embedded copper wire overlay on solid/station/air tiles (independent of TileId).
+            if has_wire && tile != TileId::CopperWire {
+                push_wire_overlay(
+                    batch,
+                    world,
+                    TilePos::new(tx, ty),
+                    ScreenRect {
+                        x: sx,
+                        y: sy,
+                        w: tile_px,
+                        h: tile_px,
+                    },
+                    wire_powered,
+                );
+            }
+
+            // Concealed elevator shaft overlay inside solid blocks.
+            if concealed_shaft {
+                let shaft_col = if world.elevator_powered_at(tx, ty) {
+                    [0.34, 0.94, 0.84, 0.52]
+                } else {
+                    [0.46, 0.52, 0.62, 0.44]
+                };
+                let strip_w = (tile_px * 0.08).max(2.0);
+                batch.push_colored_quad(
+                    ScreenRect {
+                        x: sx + tile_px * 0.22,
+                        y: sy,
+                        w: strip_w,
+                        h: tile_px,
+                    },
+                    shaft_col,
+                );
+                batch.push_colored_quad(
+                    ScreenRect {
+                        x: sx + tile_px * 0.78 - strip_w,
+                        y: sy,
+                        w: strip_w,
+                        h: tile_px,
+                    },
+                    shaft_col,
+                );
+            }
+        }
+    }
 }
 
-fn px_to_ndc(x: f32, y: f32, w: f32, h: f32) -> [f32; 2] {
-    [(x / w) * 2.0 - 1.0, 1.0 - (y / h) * 2.0]
+fn push_wire_overlay(
+    batch: &mut DrawBatch,
+    world: &World,
+    pos: TilePos,
+    rect: ScreenRect,
+    powered: bool,
+) {
+    let tx = pos.x;
+    let ty = pos.y;
+    let sx = rect.x;
+    let sy = rect.y;
+    let tile_px = rect.w;
+    let col = if powered {
+        [0.98, 0.72, 0.28, 0.82]
+    } else {
+        [0.72, 0.40, 0.20, 0.66]
+    };
+    let thick = (tile_px * 0.11).max(2.0);
+    let mid_x = sx + tile_px * 0.5 - thick * 0.5;
+    let mid_y = sy + tile_px * 0.5 - thick * 0.5;
+    let connects = |nx: i32, ny: i32| {
+        world.has_wire_at(nx, ny) || world.tile_at(nx, ny).is_electrical_device()
+    };
+
+    batch.push_colored_quad(
+        ScreenRect {
+            x: mid_x,
+            y: mid_y,
+            w: thick,
+            h: thick,
+        },
+        col,
+    );
+    if connects(tx - 1, ty) {
+        batch.push_colored_quad(
+            ScreenRect {
+                x: sx,
+                y: mid_y,
+                w: tile_px * 0.5,
+                h: thick,
+            },
+            col,
+        );
+    }
+    if connects(tx + 1, ty) {
+        batch.push_colored_quad(
+            ScreenRect {
+                x: sx + tile_px * 0.5,
+                y: mid_y,
+                w: tile_px * 0.5,
+                h: thick,
+            },
+            col,
+        );
+    }
+    if connects(tx, ty - 1) {
+        batch.push_colored_quad(
+            ScreenRect {
+                x: mid_x,
+                y: sy,
+                w: thick,
+                h: tile_px * 0.5,
+            },
+            col,
+        );
+    }
+    if connects(tx, ty + 1) {
+        batch.push_colored_quad(
+            ScreenRect {
+                x: mid_x,
+                y: sy + tile_px * 0.5,
+                w: thick,
+                h: tile_px * 0.5,
+            },
+            col,
+        );
+    }
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+fn push_water_layer(
+    batch: &mut DrawBatch,
+    sim: &Simulation,
+    cam: &CameraView,
+    bounds: VisibleBounds,
+    cache: &CornerLightCache,
+    params: &RenderFrameParams,
+) {
+    let world = sim.world();
+    let tile_px = cam.tile_px;
+    let wave_uv = uv_for_cell(AtlasCell::WaterWaveCrest).as_array();
+
+    for ty in (bounds.min_y..=bounds.max_y).rev() {
+        for rel_x in -bounds.half_cols..=bounds.half_cols {
+            let tx = bounds.cam_tx + rel_x;
+            let tile = world.tile_at(tx, ty);
+            let level = world.fluid_level_at(tx, ty);
+            if level == 0 || tile == TileId::Ice {
+                continue;
+            }
+            let (sx, sy) = cam.tile_to_px(rel_x, bounds.cam_tx, ty);
+            let corners = cache.tile_corners(tx, ty);
+            let frac = (level as f32 / 8.0).clamp(0.125, 1.0);
+            let fill_h = tile_px * frac;
+            let y_top = sy + tile_px - fill_h;
+            let is_surface = is_open_water_surface(world, tx, ty);
+            let alpha = 0.62 + 0.16 * frac;
+            let water_cell = cell_for_tile_front(TileId::Water, false, false, false, is_surface);
+            let colors = shade_quad_corners(corners, [0.92, 0.98, 1.04], 0.45, alpha);
+
+            batch.push_quad_lit(
+                QuadSpec {
+                    rect: ScreenRect {
+                        x: sx,
+                        y: y_top,
+                        w: tile_px,
+                        h: fill_h,
+                    },
+                    uv: uv_for_cell(water_cell).as_array(),
+                },
+                colors,
+            );
+
+            if is_surface {
+                let phase_px = if params.reduced_motion {
+                    0.0
+                } else {
+                    ((params.tick_accum * 2.2 + tx as f32 * 0.7).sin()) * tile_px * 0.05
+                };
+                batch.push_quad(
+                    QuadSpec {
+                        rect: ScreenRect {
+                            x: sx,
+                            y: y_top + phase_px,
+                            w: tile_px,
+                            h: tile_px * 0.35,
+                        },
+                        uv: wave_uv,
+                    },
+                    [0.92, 0.98, 1.0, 0.62],
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use game_blockheads_core::rules::CustomRules;
+
+    use super::*;
+
+    #[test]
+    fn draw_batch_maintains_four_verts_six_indices_invariant() {
+        let vp = Viewport {
+            width: 800.0,
+            height: 600.0,
+        };
+        assert_eq!(vp.px_to_ndc([0.0, 0.0]), [-1.0, 1.0]);
+        assert_eq!(vp.px_to_ndc([800.0, 600.0]), [1.0, -1.0]);
+        assert_eq!(vp.px_to_ndc([400.0, 300.0]), [0.0, 0.0]);
+
+        let mut batch = DrawBatch::new(vp);
+        batch.push_colored_quad(
+            ScreenRect {
+                x: 10.0,
+                y: 20.0,
+                w: 30.0,
+                h: 40.0,
+            },
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        batch.push_gradient_rect(
+            ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 100.0,
+            },
+            [0.2, 0.3, 0.4, 1.0],
+            [0.5, 0.6, 0.7, 1.0],
+        );
+
+        assert_eq!(batch.vertices().len(), 8);
+        assert_eq!(batch.indices(), &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    }
+
+    #[test]
+    fn corner_light_cache_matches_world_queries_across_wrap_seam() {
+        let sim = Simulation::new(1337, CustomRules::standard());
+        let world = sim.world();
+        let bounds = VisibleBounds {
+            cam_tx: 0,
+            half_cols: 4,
+            min_y: world.surface_base_y - 2,
+            max_y: world.surface_base_y + 2,
+        };
+        let mut cache = CornerLightCache::new();
+        cache.populate(world, bounds, 0.8);
+
+        for ty in bounds.min_y..=bounds.max_y {
+            for rel_x in -bounds.half_cols..=bounds.half_cols {
+                let tx = bounds.cam_tx + rel_x;
+                let corners = cache.tile_corners(tx, ty);
+                assert_eq!(corners[0].rgb, world.corner_light_rgb(tx, ty, 0.8));
+                assert_eq!(corners[0].ao, world.corner_ao(tx, ty));
+                assert_eq!(corners[2].rgb, world.corner_light_rgb(tx + 1, ty + 1, 0.8));
+                assert_eq!(corners[2].ao, world.corner_ao(tx + 1, ty + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn corner_light_cache_oob_sample_returns_fallback_without_panic_or_aliasing() {
+        let sim = Simulation::new(42, CustomRules::standard());
+        let world = sim.world();
+        let bounds = VisibleBounds {
+            cam_tx: 10,
+            half_cols: 3,
+            min_y: world.surface_base_y - 2,
+            max_y: world.surface_base_y + 2,
+        };
+        let mut cache = CornerLightCache::new();
+        cache.populate(world, bounds, 0.9);
+
+        let fallback_rgb = [0.2_f32, 0.2, 0.2];
+        let oob_coords = [
+            (cache.origin_x - 1, cache.origin_y + 1),
+            (cache.origin_x + cache.stride_x as i32, cache.origin_y),
+            (cache.origin_x, cache.origin_y - 1),
+            (cache.origin_x, cache.origin_y + cache.stride_y as i32),
+            (i32::MIN, i32::MAX),
+            (i32::MAX, i32::MIN),
+        ];
+        for (vx, vy) in oob_coords {
+            let s = cache.sample(vx, vy);
+            assert_eq!(
+                s.rgb, fallback_rgb,
+                "expected fallback rgb for OOB corner ({vx}, {vy})"
+            );
+            assert_eq!(s.ao, 1.0);
+        }
+    }
+
+    #[test]
+    fn receding_bevels_and_ice_precede_shoreline_fronts_and_layer4_props_while_water_covers_kelp() {
+        let mut sim = Simulation::new(77, CustomRules::standard());
+        let x = 20_i32;
+        let y = sim.world().surface_base_y - 3;
+
+        {
+            let world = sim.world_mut();
+            for ty in (y - 2)..=(y + 3) {
+                for tx in (x - 1)..=(x + 4) {
+                    world.edit_tile(tx, ty, TileId::Air);
+                    world.set_wire_at(tx, ty, false);
+                    world.set_elevator_shaft_at(tx, ty, false);
+                }
+            }
+            // Ice with embedded CopperWire, Torch above, Stone shoreline at (x+1, y)
+            world.edit_tile(x, y + 1, TileId::Ice);
+            world.set_wire_at(x, y + 1, true);
+            world.edit_tile(x, y, TileId::Torch);
+            world.edit_tile(x + 1, y, TileId::Stone);
+            // Water surface at (x+2, y+1) with WoodPlatform above and Sand shoreline at (x+3, y)
+            world.edit_tile(x + 2, y + 1, TileId::Water);
+            world.edit_tile(x + 2, y, TileId::WoodPlatform);
+            world.edit_tile(x + 3, y, TileId::Sand);
+            // Submerged Kelp with fluid level 8 at (x+2, y+2)
+            world.edit_tile(x + 2, y + 2, TileId::Water);
+            world.edit_tile(x + 2, y + 2, TileId::Kelp);
+            assert_eq!(world.fluid_level_at(x + 2, y + 1), 8);
+            assert_eq!(world.fluid_level_at(x + 2, y + 2), 8);
+        }
+
+        let vp = Viewport {
+            width: 800.0,
+            height: 600.0,
+        };
+        let tile_px = 40.0_f32;
+        let cam = CameraView {
+            viewport: vp,
+            camera_x: (x + 2) as f32,
+            camera_y: (y + 1) as f32,
+            tile_px,
+        };
+        let bounds = VisibleBounds {
+            cam_tx: x + 2,
+            half_cols: 3,
+            min_y: y - 1,
+            max_y: y + 3,
+        };
+        let params = RenderFrameParams {
+            day_brightness: 1.0,
+            tick_accum: 0.0,
+            reduced_motion: true,
+        };
+
+        let mut cache = CornerLightCache::new();
+        cache.populate(sim.world(), bounds, params.day_brightness);
+        let mut batch = DrawBatch::new(vp);
+        push_backwalls_layer(&mut batch, &sim, &cam, bounds, &cache);
+        push_solid_blocks_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+        push_props_and_overlays_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+        push_water_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+
+        let to_px = |ndc: [f32; 2]| -> [f32; 2] {
+            [
+                (ndc[0] + 1.0) * 0.5 * vp.width,
+                (1.0 - ndc[1]) * 0.5 * vp.height,
+            ]
+        };
+        let tile_px_pos = |tx: i32, ty: i32| -> (f32, f32) {
+            cam.tile_to_px(tx - bounds.cam_tx, bounds.cam_tx, ty)
+        };
+        let uv_of = |cell: AtlasCell| uv_for_cell(cell).as_array();
+        let near = |a: f32, b: f32| (a - b).abs() < 0.75;
+
+        let (sx_x, sy_y1) = tile_px_pos(x, y + 1);
+        let (sx_x1, sy_y) = tile_px_pos(x + 1, y);
+        let (sx_x2, _) = tile_px_pos(x + 2, y + 1);
+        let (sx_x3, _) = tile_px_pos(x + 3, y);
+        let (_, sy_y2) = tile_px_pos(x + 2, y + 2);
+        let bev_x = tile_px * 0.19;
+        let bev_y = -tile_px * 0.19;
+
+        let mut ice_top_bevel = None;
+        let mut ice_right_bevel = None;
+        let mut water_surface_bevel = None;
+        let mut stone_top_bevel = None;
+        let mut sand_top_bevel = None;
+        let mut stone_front = None;
+        let mut sand_front = None;
+        let mut ice_front = None;
+        let mut torch_prop = None;
+        let mut platform_prop = None;
+        let mut embedded_wire = None;
+        let mut kelp_prop = None;
+        let mut water_surface_front = None;
+        let mut water_kelp_front = None;
+
+        for (q_idx, q) in batch.vertices().as_chunks::<4>().0.iter().enumerate() {
+            let v_off = q_idx * 4;
+            let uv = [q[0].uv[0], q[0].uv[1], q[2].uv[0], q[2].uv[1]];
+            let p0 = to_px(q[0].pos);
+            let p1 = to_px(q[1].pos);
+            let p2 = to_px(q[2].pos);
+
+            if uv == uv_of(AtlasCell::IceTop) && near(p0[0], sx_x) && near(p0[1], sy_y1) {
+                ice_top_bevel = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Ice)
+                && near(p0[0], sx_x + tile_px)
+                && near(p1[0], sx_x + tile_px + bev_x)
+                && near(p0[1], sy_y1)
+            {
+                ice_right_bevel = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Ice)
+                && near(p0[0], sx_x)
+                && near(p0[1], sy_y1)
+                && near(p2[0], sx_x + tile_px)
+                && near(p2[1], sy_y1 + tile_px)
+            {
+                ice_front = Some(v_off);
+            } else if uv == uv_of(AtlasCell::WaterSurface)
+                && near(p0[0], sx_x2)
+                && near(p0[1], sy_y1)
+                && near(p2[0], sx_x2 + tile_px + bev_x)
+                && near(p2[1], sy_y1 + bev_y)
+            {
+                water_surface_bevel = Some(v_off);
+            } else if uv == uv_of(AtlasCell::WaterSurface)
+                && near(p0[0], sx_x2)
+                && near(p0[1], sy_y1)
+                && near(p2[0], sx_x2 + tile_px)
+                && near(p2[1], sy_y1 + tile_px)
+            {
+                // Also verifies M5: exact tile_px width/height with zero +0.4px overlap inflation.
+                assert!((p2[0] - p0[0] - tile_px).abs() < 1e-3);
+                assert!((p2[1] - p0[1] - tile_px).abs() < 1e-3);
+                water_surface_front = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Water)
+                && near(p0[0], sx_x2)
+                && near(p0[1], sy_y2)
+            {
+                assert!((p2[0] - p0[0] - tile_px).abs() < 1e-3);
+                assert!((p2[1] - p0[1] - tile_px).abs() < 1e-3);
+                water_kelp_front = Some(v_off);
+            } else if uv == uv_of(AtlasCell::StoneTop) && near(p0[0], sx_x1) && near(p0[1], sy_y) {
+                stone_top_bevel = Some(v_off);
+            } else if uv == uv_of(AtlasCell::SandTop) && near(p0[0], sx_x3) && near(p0[1], sy_y) {
+                sand_top_bevel = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Stone)
+                && near(p0[0], sx_x1)
+                && near(p0[1], sy_y)
+            {
+                stone_front = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Sand)
+                && near(p0[0], sx_x3)
+                && near(p0[1], sy_y)
+            {
+                sand_front = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Torch) && near(p0[0], sx_x) && near(p0[1], sy_y) {
+                torch_prop = Some(v_off);
+            } else if uv == uv_of(AtlasCell::WoodPlatform)
+                && near(p0[0], sx_x2)
+                && near(p0[1], sy_y)
+            {
+                platform_prop = Some(v_off);
+            } else if uv == uv_of(AtlasCell::Kelp) && near(p0[0], sx_x2) && near(p0[1], sy_y2) {
+                kelp_prop = Some(v_off);
+            } else if uv == uv_of(AtlasCell::SolidWhite)
+                && p0[0] >= sx_x
+                && p2[0] <= sx_x + tile_px
+                && p0[1] >= sy_y1
+                && p2[1] <= sy_y1 + tile_px
+                && (q[0].color[0] - 0.72).abs() < 0.05
+            {
+                embedded_wire = Some(v_off);
+            }
+        }
+
+        let bevels = [
+            ice_top_bevel.expect("IceTop bevel emitted"),
+            ice_right_bevel.expect("Ice right bevel emitted"),
+            water_surface_bevel.expect("WaterSurface bevel emitted"),
+            stone_top_bevel.expect("Stone top bevel emitted"),
+            sand_top_bevel.expect("Sand top bevel emitted"),
+        ];
+        let stone_f = stone_front.expect("Stone front emitted");
+        let sand_f = sand_front.expect("Sand front emitted");
+        let ice_f = ice_front.expect("Ice front emitted");
+        let torch_v = torch_prop.expect("Torch prop emitted");
+        let platform_v = platform_prop.expect("WoodPlatform prop emitted");
+        let wire_v = embedded_wire.expect("Embedded CopperWire emitted");
+        let kelp_v = kelp_prop.expect("Submerged Kelp emitted");
+        let water_surf_f = water_surface_front.expect("Water surface front emitted");
+        let water_kelp_f = water_kelp_front.expect("Water kelp front emitted");
+
+        let max_bevel = bevels.into_iter().max().unwrap_or(0);
+        let min_opaque_front = stone_f.min(sand_f);
+        let max_opaque_front = stone_f.max(sand_f);
+        let min_layer4 = torch_v.min(platform_v).min(wire_v).min(kelp_v);
+
+        assert!(
+            max_bevel < min_opaque_front,
+            "all receding bevels ({max_bevel}) must precede opaque shoreline fronts ({min_opaque_front})"
+        );
+        assert!(
+            max_opaque_front < ice_f,
+            "opaque fronts ({max_opaque_front}) must precede translucent Ice front ({ice_f})"
+        );
+        assert!(
+            ice_f < min_layer4,
+            "Ice front ({ice_f}) must precede all Layer 4 props & embedded overlays ({min_layer4})"
+        );
+        assert!(
+            kelp_v < water_kelp_f && platform_v < water_surf_f,
+            "Layer 5 water front faces must follow Layer 4 submerged Kelp and props"
+        );
+    }
+
+    #[test]
+    fn water_under_solid_ice_or_glass_suppresses_surface_bevel_foam_and_wave_crest() {
+        let mut sim = Simulation::new(91, CustomRules::standard());
+        let tx = 30_i32;
+        let ty = sim.world().surface_base_y - 3;
+
+        let bounds = VisibleBounds {
+            cam_tx: tx + 1,
+            half_cols: 3,
+            min_y: ty - 1,
+            max_y: ty + 2,
+        };
+
+        {
+            let world = sim.world_mut();
+            for clear_y in (bounds.min_y - 1)..=(bounds.max_y + 1) {
+                for clear_x in (bounds.cam_tx - bounds.half_cols - 1)
+                    ..=(bounds.cam_tx + bounds.half_cols + 1)
+                {
+                    world.edit_tile(clear_x, clear_y, TileId::Air);
+                    world.set_wire_at(clear_x, clear_y, false);
+                    world.set_elevator_shaft_at(clear_x, clear_y, false);
+                }
+            }
+            world.edit_tile(tx, ty, TileId::Ice);
+            world.edit_tile(tx, ty + 1, TileId::Water);
+            world.edit_tile(tx + 1, ty, TileId::GlassWindow);
+            world.edit_tile(tx + 1, ty + 1, TileId::Water);
+            world.edit_tile(tx + 2, ty, TileId::WoodPlatform);
+            world.edit_tile(tx + 2, ty + 1, TileId::Water);
+
+            assert_eq!(world.fluid_level_at(tx, ty), 0);
+            assert_eq!(world.fluid_level_at(tx + 1, ty), 0);
+            assert_eq!(world.fluid_level_at(tx + 2, ty), 0);
+            assert_eq!(world.fluid_level_at(tx, ty + 1), 8);
+            assert_eq!(world.fluid_level_at(tx + 1, ty + 1), 8);
+            assert_eq!(world.fluid_level_at(tx + 2, ty + 1), 8);
+        }
+
+        let vp = Viewport {
+            width: 800.0,
+            height: 600.0,
+        };
+        let tile_px = 40.0_f32;
+        let cam = CameraView {
+            viewport: vp,
+            camera_x: (tx + 1) as f32,
+            camera_y: (ty + 1) as f32,
+            tile_px,
+        };
+        let params = RenderFrameParams {
+            day_brightness: 1.0,
+            tick_accum: 0.75,
+            reduced_motion: false,
+        };
+
+        let mut cache = CornerLightCache::new();
+        cache.populate(sim.world(), bounds, params.day_brightness);
+        let mut batch = DrawBatch::new(vp);
+        push_backwalls_layer(&mut batch, &sim, &cam, bounds, &cache);
+        push_solid_blocks_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+        push_props_and_overlays_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+        push_water_layer(&mut batch, &sim, &cam, bounds, &cache, &params);
+
+        let to_px = |ndc: [f32; 2]| -> [f32; 2] {
+            [
+                (ndc[0] + 1.0) * 0.5 * vp.width,
+                (1.0 - ndc[1]) * 0.5 * vp.height,
+            ]
+        };
+        let tile_px_pos = |col: i32, row: i32| -> (f32, f32) {
+            cam.tile_to_px(col - bounds.cam_tx, bounds.cam_tx, row)
+        };
+        let uv_of = |cell: AtlasCell| uv_for_cell(cell).as_array();
+        let near = |a: f32, b: f32| (a - b).abs() < 0.75;
+
+        let (sx_ice, sy_water) = tile_px_pos(tx, ty + 1);
+        let (sx_glass, _) = tile_px_pos(tx + 1, ty + 1);
+        let (sx_bridge, sy_bridge) = tile_px_pos(tx + 2, ty);
+        let bev_x = tile_px * 0.19;
+        let bev_y = -tile_px * 0.19;
+
+        let mut ice_water_surface_bevels = 0_usize;
+        let mut ice_water_surface_fronts = 0_usize;
+        let mut ice_wave_crests = 0_usize;
+        let mut ice_water_fronts = 0_usize;
+
+        let mut glass_water_surface_bevels = 0_usize;
+        let mut glass_water_surface_fronts = 0_usize;
+        let mut glass_wave_crests = 0_usize;
+        let mut glass_water_fronts = 0_usize;
+
+        let mut bridge_bevel_v = Vec::new();
+        let mut bridge_surface_front_v = Vec::new();
+        let mut bridge_wave_crest_v = Vec::new();
+        let mut bridge_water_fronts = 0_usize;
+        let mut bridge_platform_v = None;
+
+        for (q_idx, q) in batch.vertices().as_chunks::<4>().0.iter().enumerate() {
+            let v_off = q_idx * 4;
+            let uv = [q[0].uv[0], q[0].uv[1], q[2].uv[0], q[2].uv[1]];
+            let p0 = to_px(q[0].pos);
+            let p2 = to_px(q[2].pos);
+
+            if uv == uv_of(AtlasCell::WoodPlatform)
+                && near(p0[0], sx_bridge)
+                && near(p0[1], sy_bridge)
+            {
+                bridge_platform_v = Some(v_off);
+            } else if uv == uv_of(AtlasCell::WaterSurface) {
+                let is_bevel = near(p2[1], sy_water + bev_y) && near(p2[0] - p0[0], tile_px + bev_x);
+                let is_front = near(p0[1], sy_water)
+                    && near(p2[0] - p0[0], tile_px)
+                    && near(p2[1] - p0[1], tile_px);
+                if near(p0[0], sx_ice) {
+                    if is_bevel {
+                        ice_water_surface_bevels += 1;
+                    } else if is_front {
+                        ice_water_surface_fronts += 1;
+                    }
+                } else if near(p0[0], sx_glass) {
+                    if is_bevel {
+                        glass_water_surface_bevels += 1;
+                    } else if is_front {
+                        glass_water_surface_fronts += 1;
+                    }
+                } else if near(p0[0], sx_bridge) {
+                    if is_bevel {
+                        bridge_bevel_v.push(v_off);
+                    } else if is_front {
+                        bridge_surface_front_v.push(v_off);
+                    }
+                }
+            } else if uv == uv_of(AtlasCell::WaterWaveCrest) {
+                if near(p0[0], sx_ice) {
+                    ice_wave_crests += 1;
+                } else if near(p0[0], sx_glass) {
+                    glass_wave_crests += 1;
+                } else if near(p0[0], sx_bridge) {
+                    bridge_wave_crest_v.push(v_off);
+                }
+            } else if uv == uv_of(AtlasCell::Water)
+                && near(p0[1], sy_water)
+                && near(p2[0] - p0[0], tile_px)
+                && near(p2[1] - p0[1], tile_px)
+            {
+                if near(p0[0], sx_ice) {
+                    ice_water_fronts += 1;
+                } else if near(p0[0], sx_glass) {
+                    glass_water_fronts += 1;
+                } else if near(p0[0], sx_bridge) {
+                    bridge_water_fronts += 1;
+                }
+            }
+        }
+
+        assert_eq!(ice_water_surface_bevels, 0, "no surface bevel under Ice");
+        assert_eq!(ice_water_surface_fronts, 0, "no foam surface front under Ice");
+        assert_eq!(ice_wave_crests, 0, "no wave crest under Ice");
+        assert_eq!(ice_water_fronts, 1, "one deep Water front quad under Ice");
+
+        assert_eq!(glass_water_surface_bevels, 0, "no surface bevel under GlassWindow");
+        assert_eq!(
+            glass_water_surface_fronts, 0,
+            "no foam surface front under GlassWindow"
+        );
+        assert_eq!(glass_wave_crests, 0, "no wave crest under GlassWindow");
+        assert_eq!(
+            glass_water_fronts, 1,
+            "one deep Water front quad under GlassWindow"
+        );
+
+        assert_eq!(bridge_water_fronts, 0, "open surface under WoodPlatform uses WaterSurface");
+        assert_eq!(bridge_bevel_v.len(), 1, "one WaterSurface bevel under WoodPlatform");
+        assert_eq!(
+            bridge_surface_front_v.len(),
+            1,
+            "one WaterSurface front quad under WoodPlatform"
+        );
+        assert_eq!(bridge_wave_crest_v.len(), 1, "one WaterWaveCrest under WoodPlatform");
+        let platform_v = bridge_platform_v.expect("WoodPlatform prop emitted");
+        assert!(
+            bridge_bevel_v[0] < platform_v,
+            "WaterSurface receding bevel ({}) must precede Layer 4 WoodPlatform ({platform_v})",
+            bridge_bevel_v[0]
+        );
+        assert!(
+            platform_v < bridge_surface_front_v[0],
+            "Layer 4 WoodPlatform ({platform_v}) must precede Layer 5 WaterSurface front ({})",
+            bridge_surface_front_v[0]
+        );
+        assert!(
+            bridge_surface_front_v[0] < bridge_wave_crest_v[0],
+            "WaterSurface front ({}) must precede WaterWaveCrest ({})",
+            bridge_surface_front_v[0],
+            bridge_wave_crest_v[0]
+        );
+    }
 }

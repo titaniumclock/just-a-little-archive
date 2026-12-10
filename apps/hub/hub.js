@@ -76,56 +76,109 @@ function drawBlockheadsThumb(canvas) {
   const ctx = canvas?.getContext?.('2d');
   if (!ctx) return;
   ctx.imageSmoothingEnabled = false;
-  // Morning sky + sun
+  // Morning sky + distant mountains + sun
   const sky = ctx.createLinearGradient(0, 0, 0, 68);
-  sky.addColorStop(0, '#4f9be8');
+  sky.addColorStop(0, '#3b82d6');
   sky.addColorStop(1, '#a9d6f5');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 160, 100);
   ctx.fillStyle = '#fef08a';
-  ctx.fillRect(124, 12, 14, 14);
-  // 2.5D Grass & dirt terrain with top bevel
+  ctx.fillRect(132, 10, 14, 14);
+
+  // Floating sky island with gem tree canopy
+  ctx.fillStyle = '#765031';
+  ctx.fillRect(14, 16, 26, 6);
+  ctx.fillStyle = '#5eb64a';
+  ctx.fillRect(14, 14, 26, 3);
+  ctx.fillStyle = '#7e542f';
+  ctx.fillRect(25, 8, 4, 7);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(20, 4, 14, 6);
+  ctx.fillStyle = '#a855f7';
+  ctx.fillRect(23, 5, 3, 3);
+
+  // Parallax mountain silhouette
+  ctx.fillStyle = '#6f9ec4';
+  ctx.beginPath();
+  ctx.moveTo(0, 62);
+  ctx.lineTo(36, 36);
+  ctx.lineTo(74, 54);
+  ctx.lineTo(116, 32);
+  ctx.lineTo(160, 56);
+  ctx.lineTo(160, 68);
+  ctx.lineTo(0, 68);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2.5D Grass, dirt, stone terrain & right-side ocean cove
   for (let x = 0; x < 10; x += 1) {
     const px = x * 16;
-    ctx.fillStyle = '#5eb64a';
-    ctx.fillRect(px + 3, 60, 16, 4);
-    ctx.fillStyle = '#479438';
-    ctx.fillRect(px, 64, 16, 4);
-    ctx.fillStyle = '#765031';
-    ctx.fillRect(px, 68, 16, 16);
-    ctx.fillStyle = '#7a8088';
-    ctx.fillRect(px, 84, 16, 16);
+    if (x >= 8) {
+      ctx.fillStyle = '#2b7cc4';
+      ctx.fillRect(px, 64, 16, 20);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(px, 64, 16, 3);
+      ctx.fillStyle = '#d4b47c';
+      ctx.fillRect(px, 84, 16, 16);
+    } else {
+      ctx.fillStyle = '#5eb64a';
+      ctx.fillRect(px + 2, 60, 16, 4);
+      ctx.fillStyle = '#479438';
+      ctx.fillRect(px, 64, 16, 4);
+      ctx.fillStyle = '#765031';
+      ctx.fillRect(px, 68, 16, 16);
+      ctx.fillStyle = '#7a8088';
+      ctx.fillRect(px, 84, 16, 16);
+    }
   }
-  // Copper & Gold veins underground
+
+  // Steel rail on surface & copper/gold/diamond veins underground
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(8, 62, 54, 2);
   ctx.fillStyle = '#d97736';
-  ctx.fillRect(22, 88, 6, 5);
+  ctx.fillRect(18, 88, 6, 5);
   ctx.fillStyle = '#eab308';
-  ctx.fillRect(114, 90, 6, 5);
+  ctx.fillRect(62, 90, 6, 5);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(102, 87, 5, 5);
+
   // Apple tree on left
   ctx.fillStyle = '#7e542f';
-  ctx.fillRect(24, 38, 8, 26);
+  ctx.fillRect(16, 40, 6, 22);
   ctx.fillStyle = '#3c8630';
-  ctx.fillRect(12, 22, 32, 20);
+  ctx.fillRect(8, 28, 22, 15);
   ctx.fillStyle = '#dc2626';
-  ctx.fillRect(18, 28, 4, 4);
-  ctx.fillRect(32, 32, 4, 4);
+  ctx.fillRect(12, 33, 3, 3);
+  ctx.fillRect(22, 36, 3, 3);
+
   // Glowing Spawn Portal
   ctx.fillStyle = '#7c8290';
-  ctx.fillRect(72, 42, 18, 22);
+  ctx.fillRect(64, 42, 18, 22);
   ctx.fillStyle = '#7c3aed';
-  ctx.fillRect(75, 45, 12, 18);
+  ctx.fillRect(67, 45, 12, 18);
   ctx.fillStyle = '#7dd3fc';
-  ctx.fillRect(78, 48, 6, 12);
-  // Blockhead character
-  ctx.fillStyle = '#3b82f6';
-  ctx.fillRect(104, 49, 10, 10);
+  ctx.fillRect(70, 48, 6, 12);
+
+  // Ground Blockhead
+  ctx.fillStyle = '#2563eb';
+  ctx.fillRect(92, 49, 9, 10);
   ctx.fillStyle = '#f3c59b';
-  ctx.fillRect(104, 39, 10, 10);
+  ctx.fillRect(92, 40, 9, 9);
   ctx.fillStyle = '#4b311e';
-  ctx.fillRect(104, 39, 10, 3);
+  ctx.fillRect(92, 40, 9, 3);
   ctx.fillStyle = '#3f4756';
-  ctx.fillRect(105, 59, 3, 5);
-  ctx.fillRect(110, 59, 3, 5);
+  ctx.fillRect(93, 59, 3, 5);
+  ctx.fillRect(97, 59, 3, 5);
+
+  // Flying Jetpack Blockhead
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(106, 28, 12, 5);
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(109, 34, 6, 5);
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(109, 25, 6, 8);
+  ctx.fillStyle = '#f3c59b';
+  ctx.fillRect(109, 18, 6, 7);
 }
 
 async function loadSummary() {

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -12,7 +12,7 @@ const REVALIDATE_CACHE_CONTROL: &str = "no-cache";
 
 #[derive(Debug, Clone)]
 pub struct PreparedAsset {
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
     pub content_type: &'static str,
     pub etag: String,
     pub immutable_path: Option<String>,
@@ -35,18 +35,15 @@ impl StaticAssets {
         let maze_dir = web_root.join("games/maze/web");
         let bh_dir = web_root.join("games/blockheads/web");
 
-        // 1. Shared leaf assets
         let styles = load_leaf(&shared_dir.join("styles.css"), "styles", "css", "text/css; charset=utf-8")?;
         let archive_js = load_leaf(&shared_dir.join("archive.js"), "archive", "js", "text/javascript; charset=utf-8")?;
 
-        // 2. Hub script
         let hub_js = load_script_with_replacements(
             &hub_dir.join("hub.js"),
             "hub",
             &[("'/shared/archive.js'", &format!("'{}'", archive_js.immutable_path()))],
         )?;
 
-        // 3. Saranghaeyo modules
         let audio = load_leaf(&sarang_dir.join("audio.js"), "saranghaeyo-audio", "js", "text/javascript; charset=utf-8")?;
         let renderer = load_leaf(&sarang_dir.join("renderer.js"), "saranghaeyo-renderer", "js", "text/javascript; charset=utf-8")?;
         let scoring = load_leaf(&sarang_dir.join("scoring.js"), "saranghaeyo-scoring", "js", "text/javascript; charset=utf-8")?;
@@ -60,14 +57,43 @@ impl StaticAssets {
             ],
         )?;
 
-        // 4. Maze script
         let maze_js = load_script_with_replacements(
             &maze_dir.join("maze.js"),
             "maze",
             &[("'/shared/archive.js'", &format!("'{}'", archive_js.immutable_path()))],
         )?;
 
-        // 5. Blockheads WASM + JS wrapper + shell script
+        let bh_locale = load_leaf(
+            &bh_dir.join("locale_ko.js"),
+            "blockheads-locale-ko",
+            "js",
+            "text/javascript; charset=utf-8",
+        )?;
+        let bh_storage = load_leaf(
+            &bh_dir.join("storage.js"),
+            "blockheads-storage",
+            "js",
+            "text/javascript; charset=utf-8",
+        )?;
+        let bh_minimap = load_leaf(
+            &bh_dir.join("minimap.js"),
+            "blockheads-minimap",
+            "js",
+            "text/javascript; charset=utf-8",
+        )?;
+        let bh_audio = load_leaf(
+            &bh_dir.join("audio.js"),
+            "blockheads-audio",
+            "js",
+            "text/javascript; charset=utf-8",
+        )?;
+
+        let archive_ref = format!("'{}'", archive_js.immutable_path());
+        let locale_ref = format!("'{}'", bh_locale.immutable_path());
+        let storage_ref = format!("'{}'", bh_storage.immutable_path());
+        let minimap_ref = format!("'{}'", bh_minimap.immutable_path());
+        let audio_ref = format!("'{}'", bh_audio.immutable_path());
+
         let bh_pkg_dir = bh_dir.join("pkg");
         let wasm_bin_path = bh_pkg_dir.join("game_blockheads_wasm_bg.wasm");
         let wasm_glue_path = bh_pkg_dir.join("game_blockheads_wasm.js");
@@ -88,15 +114,17 @@ impl StaticAssets {
                     &format!("'{}'", wasm_bin.immutable_path()),
                 )],
             )?;
+            let wasm_glue_ref = format!("'{}'", wasm_glue.immutable_path());
             let shell = load_script_with_replacements(
                 &bh_dir.join("blockheads.js"),
                 "blockheads",
                 &[
-                    ("'/shared/archive.js'", &format!("'{}'", archive_js.immutable_path())),
-                    (
-                        "'/games/blockheads/pkg/game_blockheads_wasm.js'",
-                        &format!("'{}'", wasm_glue.immutable_path()),
-                    ),
+                    ("'/shared/archive.js'", &archive_ref),
+                    ("'/games/blockheads/locale_ko.js'", &locale_ref),
+                    ("'/games/blockheads/storage.js'", &storage_ref),
+                    ("'/games/blockheads/minimap.js'", &minimap_ref),
+                    ("'/games/blockheads/audio.js'", &audio_ref),
+                    ("'/games/blockheads/pkg/game_blockheads_wasm.js'", &wasm_glue_ref),
                 ],
             )?;
             extra_entries.push(("/games/blockheads/pkg/game_blockheads_wasm_bg.wasm", wasm_bin));
@@ -106,11 +134,16 @@ impl StaticAssets {
             load_script_with_replacements(
                 &bh_dir.join("blockheads.js"),
                 "blockheads",
-                &[("'/shared/archive.js'", &format!("'{}'", archive_js.immutable_path()))],
+                &[
+                    ("'/shared/archive.js'", &archive_ref),
+                    ("'/games/blockheads/locale_ko.js'", &locale_ref),
+                    ("'/games/blockheads/storage.js'", &storage_ref),
+                    ("'/games/blockheads/minimap.js'", &minimap_ref),
+                    ("'/games/blockheads/audio.js'", &audio_ref),
+                ],
             )?
         };
 
-        // 6. HTML entry pages
         let mut pages = HashMap::with_capacity(4);
         pages.insert(
             "hub".to_owned(),
@@ -153,6 +186,10 @@ impl StaticAssets {
             ("/games/saranghaeyo/scoring.js", scoring),
             ("/games/saranghaeyo/game.js", game_js),
             ("/games/maze/maze.js", maze_js),
+            ("/games/blockheads/locale_ko.js", bh_locale),
+            ("/games/blockheads/storage.js", bh_storage),
+            ("/games/blockheads/minimap.js", bh_minimap),
+            ("/games/blockheads/audio.js", bh_audio),
             ("/games/blockheads/blockheads.js", bh_js),
         ];
         entries.extend(extra_entries);
@@ -211,7 +248,7 @@ fn load_html_page(
             &format!("src=\"{script_src}\""),
             &format!("src=\"{}\"", script_asset.immutable_path()),
         );
-    let bytes = rewritten.into_bytes();
+    let bytes = Bytes::from(rewritten.into_bytes());
     let etag = format!("\"{}\"", fnv1a_hex(&bytes));
     Ok(PreparedAsset {
         bytes,
@@ -254,6 +291,7 @@ fn build_fingerprinted_asset(
     bytes: Vec<u8>,
     content_type: &'static str,
 ) -> PreparedAsset {
+    let bytes = Bytes::from(bytes);
     let hash = fnv1a_hex(&bytes);
     let etag = format!("\"{hash}\"");
     let immutable_path = format!("/assets/{stem}.{hash}.{ext}");
@@ -317,7 +355,13 @@ fn fnv1a_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn write_fixture(root: &Path, css: &str, renderer: &str, wasm_bytes: &[u8]) {
+    fn write_fixture(
+        root: &Path,
+        css: &str,
+        renderer: &str,
+        locale_ko: &str,
+        wasm_bytes: &[u8],
+    ) {
         for rel in [
             "packages/web-shared",
             "apps/hub",
@@ -359,9 +403,13 @@ mod tests {
             r#"<link rel="stylesheet" href="/shared/styles.css" /><script type="module" src="/games/blockheads/blockheads.js"></script>"#,
         )
         .expect("bh html");
+        fs::write(root.join("games/blockheads/web/locale_ko.js"), locale_ko).expect("bh locale");
+        fs::write(root.join("games/blockheads/web/storage.js"), "export const st = 1;").expect("bh storage");
+        fs::write(root.join("games/blockheads/web/minimap.js"), "export const mm = 1;").expect("bh minimap");
+        fs::write(root.join("games/blockheads/web/audio.js"), "export const au = 1;").expect("bh audio");
         fs::write(
             root.join("games/blockheads/web/blockheads.js"),
-            "import '/shared/archive.js';\nimport init from '/games/blockheads/pkg/game_blockheads_wasm.js';",
+            "import '/shared/archive.js';\nimport '/games/blockheads/locale_ko.js';\nimport '/games/blockheads/storage.js';\nimport '/games/blockheads/minimap.js';\nimport '/games/blockheads/audio.js';\nimport init from '/games/blockheads/pkg/game_blockheads_wasm.js';",
         )
         .expect("bh js");
         fs::write(
@@ -381,17 +429,50 @@ mod tests {
         let base = std::env::temp_dir().join(format!("monorepo-assets-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
-        write_fixture(&base, "body { color: #111; }", "export const r = 1;", b"\0asm1");
+        write_fixture(
+            &base,
+            "body { color: #111; }",
+            "export const r = 1;",
+            "export const L = 'v1';",
+            b"\0asm1",
+        );
         let v1 = StaticAssets::load(&base).expect("v1");
 
         // Changing only the WASM binary invalidates wasm_bg -> wasm_glue -> blockheads.js -> blockheads page,
         // leaving hub, saranghaeyo, and maze completely untouched.
-        write_fixture(&base, "body { color: #111; }", "export const r = 1;", b"\0asm2");
+        write_fixture(
+            &base,
+            "body { color: #111; }",
+            "export const r = 1;",
+            "export const L = 'v1';",
+            b"\0asm2",
+        );
         let v2 = StaticAssets::load(&base).expect("v2");
         assert_ne!(v1.pages["blockheads"].etag, v2.pages["blockheads"].etag);
         assert_eq!(v1.pages["hub"].etag, v2.pages["hub"].etag);
         assert_eq!(v1.pages["saranghaeyo"].etag, v2.pages["saranghaeyo"].etag);
         assert_eq!(v1.pages["maze"].etag, v2.pages["maze"].etag);
+
+        // Changing only locale_ko.js propagates to blockheads.js and blockheads page only.
+        write_fixture(
+            &base,
+            "body { color: #111; }",
+            "export const r = 1;",
+            "export const L = 'v2';",
+            b"\0asm2",
+        );
+        let v3 = StaticAssets::load(&base).expect("v3");
+        assert_ne!(v2.pages["blockheads"].etag, v3.pages["blockheads"].etag);
+        assert_eq!(v2.pages["hub"].etag, v3.pages["hub"].etag);
+        assert_eq!(v2.pages["saranghaeyo"].etag, v3.pages["saranghaeyo"].etag);
+        assert_eq!(v2.pages["maze"].etag, v3.pages["maze"].etag);
+
+        let bh_js_text = std::str::from_utf8(&v3.by_legacy_path["/games/blockheads/blockheads.js"].bytes)
+            .expect("utf8 bh js");
+        assert!(bh_js_text.contains("/assets/blockheads-locale-ko."));
+        assert!(bh_js_text.contains("/assets/blockheads-storage."));
+        assert!(bh_js_text.contains("/assets/blockheads-minimap."));
+        assert!(bh_js_text.contains("/assets/blockheads-audio."));
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -147,6 +147,10 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
                 .route("/games/saranghaeyo/renderer.js", get(legacy_asset_handler))
                 .route("/games/saranghaeyo/scoring.js", get(legacy_asset_handler))
                 .route("/games/maze/maze.js", get(legacy_asset_handler))
+                .route("/games/blockheads/locale_ko.js", get(legacy_asset_handler))
+                .route("/games/blockheads/storage.js", get(legacy_asset_handler))
+                .route("/games/blockheads/minimap.js", get(legacy_asset_handler))
+                .route("/games/blockheads/audio.js", get(legacy_asset_handler))
                 .route("/games/blockheads/blockheads.js", get(legacy_asset_handler))
                 .route(
                     "/games/blockheads/pkg/game_blockheads_wasm.js",
@@ -165,7 +169,7 @@ pub fn build_router(state: AppState, config: &AppConfig) -> Router {
     }
 
     router
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().quality(tower_http::CompressionLevel::Fastest))
         .layer(middleware::map_response(default_no_cache_header))
 }
 
@@ -543,12 +547,13 @@ async fn submit_blockheads_score_handler(
         )
         .await?;
 
+    let ticker_detail = format_blockheads_ticker_detail(&payload.run);
     let ticker_msg = format!(
         "[{}] {}님이 {}점 ({})으로 {}위!",
         ArcadeGameId::Blockheads.display_name(),
         entry.nickname,
         entry.score,
-        entry.detail,
+        ticker_detail,
         entry.rank,
     );
     state.hub.push_ticker(TickerKind::Rank, ticker_msg);
@@ -557,6 +562,13 @@ async fn submit_blockheads_score_handler(
         StatusCode::CREATED,
         Json(SubmitArcadeScoreResponse { entry, leaderboard }),
     ))
+}
+
+fn format_blockheads_ticker_detail(run: &BlockheadsRunInput) -> String {
+    format!(
+        "{}일 생존 · 채굴 {} · 제련 {} · 최대깊이 {}m",
+        run.days_survived, run.blocks_mined, run.ores_smelted, run.deepest_depth
+    )
 }
 
 async fn submit_event_handler(

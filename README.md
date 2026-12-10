@@ -18,16 +18,16 @@ just-a-little-archive/
     ├── saranghaeyo/            # 「사랑해요~」 8-bit 방문판매 리듬 게임 (/saranghaeyo)
     ├── maze/                   # 「초코미로」 팩맨 스타일 아케이드 미로 (/maze)
     └── blockheads/             # 「블록헤즈 클래식」 (/blockheads)
-        ├── core/               # 순수 Rust 구형 월드 · 2D 광원 BFS · A* · 생존/제작 · 채점
-        ├── wasm/               # wgpu (WebGPU + WebGL2) 2.5D 렌더러 + wasm-bindgen
-        └── web/                # 얇은 브라우저 셸 · 클래식 HUD · 제작대 · 오디오
+        ├── core/               # 순수 Rust v1.6.x 구형 월드 · 광원 · 멀티 BH · 제작 · 전력/열차/제트팩 · 커스텀 룰 · 채점
+        ├── wasm/               # wgpu (WebGPU + WebGL2) 512×512 아틀라스 2.5D 렌더러 + wasm-bindgen
+        └── web/                # 한국어 HUD · 원형 미니맵 · IndexedDB 저장 · 상자/트레이드/커스텀룰 모달 · Web Audio
 ```
 
 ## 포함된 게임
 
 1. **사랑해요~ (`/saranghaeyo`)**: 8-bit 초콜릿 방문판매 리듬 게임 (9개 정규 스테이지 + 희귀 초콜릿 광팬, 6집 투어 일간/주간/초콜릿 랭킹, SSE 실시간 속보).
 2. **초코미로 (`/maze`)**: 대칭 터널 랩어라운드 미로, 4종 AI 유령, 파워 펠릿 콤보, 보너스 과일, 키보드 + 모바일 스와이프·D-패드, 서버 재계산 랭킹.
-3. **블록헤즈 클래식 (`/blockheads`)**: 초기 *The Blockheads* (v1.0–v1.5) 감성의 구형 2.5D 월드, 탭/클릭 행동 큐 + A\* 자동 경로탐색, 5대 생존 스탯(체력·허기·기력·행복·체온), 포털·작업대·모닥불·침대(6배속 수면)·용광로 제작 트리, 도도새·사막 전갈·동굴 트롤, 실시간 2D 광원 BFS, Rust + `wgpu` WASM 렌더링.
+3. **블록헤즈 클래식 (`/blockheads`)**: *The Blockheads* **v1.6.x** ("Take Flight" & "Custom Rules" 시대) 감성의 100% 오리지널 Rust + `wgpu` 2.5D 구형 랩어라운드 월드 생존기. 최대 5명 멀티 블록헤드 소환 및 독립 행동 큐, 바다·수영·산소·보트, 하늘 부유섬·우주 공간, 구형 탐험 안개 미니맵, 업그레이드 가능 제작대·상자·트레이드 포털(25% 판매 규칙), 구리 전선 전력망·엘리베이터·강철 레일·증기 기관차·제트팩 비행, 커스텀 룰(적용 시 비랭킹 전용) 지원.
 
 ## 로컬 빌드 및 실행
 
@@ -43,7 +43,7 @@ wasm-bindgen --target web --no-typescript \
   target/wasm32-unknown-unknown/release/game_blockheads_wasm.wasm
 
 # 3. 전체 테스트 & 서버 실행
-cargo test
+cargo test --workspace --exclude game-blockheads-wasm
 cargo run -p archive-server
 ```
 
@@ -54,4 +54,4 @@ cargo run -p archive-server
 - `GET /api/leaderboard` / `POST /api/scores` / `POST /api/events` / `GET /api/stream` — 「사랑해요~」 랭킹·속보·SSE
 - `GET /api/arcade/{maze|blockheads}/leaderboard` — 아케이드 게임별 TOP 랭킹
 - `POST /api/arcade/maze/scores` — 초코미로 서버 재계산 점수 등록
-- `POST /api/arcade/blockheads/scores` — 블록헤즈 클래식 생존 기록 등록
+- `POST /api/arcade/blockheads/scores` — 블록헤즈 클래식 표준 월드 생존 기록 등록 (커스텀 룰 월드는 서버에서 비랭킹으로 400 거부)

@@ -365,3 +365,257 @@ async fn sse_stream_pushes_live_events_and_cleans_up_presence() {
     assert_eq!(hub.online_count(), 0);
     server_task.abort();
 }
+
+#[tokio::test]
+async fn blockheads_v16_asset_dag_compression_scoring_bounds_and_rate_limit() {
+    let repo = RankingRepository::open(DbLocation::InMemory).expect("in-memory sqlite");
+    let mut config = AppConfig::with_web_root(test_web_root());
+    config.score_rate_limit = 3;
+    let state = AppState::new(repo, config.score_rate_limit, config.event_rate_limit);
+    let app = build_router(state, &config);
+
+    // 1. Legacy and fingerprinted v1.6.x Blockheads JS routes
+    for legacy_path in [
+        "/games/blockheads/locale_ko.js",
+        "/games/blockheads/storage.js",
+        "/games/blockheads/minimap.js",
+        "/games/blockheads/audio.js",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(legacy_path)
+                    .header("accept-encoding", "br, gzip")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("legacy resp");
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {legacy_path}");
+        assert_eq!(
+            resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("text/javascript; charset=utf-8")
+        );
+        let encoding = resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            encoding == "br" || encoding == "gzip",
+            "expected br or gzip for {legacy_path}, got {encoding}"
+        );
+    }
+
+    let bh_js_body = String::from_utf8(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/games/blockheads/blockheads.js")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("bh js")
+            .into_body()
+            .collect()
+            .await
+            .expect("bytes")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+
+    for prefix in [
+        "/assets/blockheads-locale-ko.",
+        "/assets/blockheads-storage.",
+        "/assets/blockheads-minimap.",
+        "/assets/blockheads-audio.",
+    ] {
+        let asset_url = bh_js_body
+            .split('\'')
+            .find(|s| s.starts_with(prefix) && s.ends_with(".js"))
+            .unwrap_or_else(|| panic!("missing fingerprinted import for {prefix}"));
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(asset_url).body(Body::empty()).expect("req"))
+            .await
+            .expect("fingerprinted resp");
+        assert_eq!(resp.status(), StatusCode::OK, "failed {asset_url}");
+        assert_eq!(
+            resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable")
+        );
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .expect("etag")
+            .to_owned();
+        let cond = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(asset_url)
+                    .header("if-none-match", &etag)
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("cond resp");
+        assert_eq!(cond.status(), StatusCode::NOT_MODIFIED);
+    }
+
+    // 2. Custom rules runs are rejected with 400
+    let (custom_status, custom_body) = send_json(
+        &app,
+        Method::POST,
+        "/api/arcade/blockheads/scores",
+        Some(json!({
+            "nickname": "자유모드",
+            "daysSurvived": 5,
+            "blocksMined": 40,
+            "oresSmelted": 4,
+            "itemsCrafted": 6,
+            "deepestDepth": 18,
+            "mobsDefeated": 1,
+            "benchTier": 2,
+            "customRulesEnabled": true,
+        })),
+    )
+    .await;
+    assert_eq!(custom_status, StatusCode::BAD_REQUEST);
+    assert!(
+        custom_body["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("custom rules")
+    );
+
+    // 3. Valid v1.6.x upper bounds accepted; out-of-bounds rejected
+    let (max_ok_status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/arcade/blockheads/scores",
+        Some(json!({
+            "nickname": "심해탐험",
+            "daysSurvived": 20,
+            "blocksMined": 1000,
+            "oresSmelted": 60,
+            "itemsCrafted": 80,
+            "deepestDepth": 256,
+            "mobsDefeated": 12,
+            "benchTier": 10,
+            "customRulesEnabled": false,
+        })),
+    )
+    .await;
+    assert_eq!(max_ok_status, StatusCode::CREATED);
+
+    let (oob_status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/arcade/blockheads/scores",
+        Some(json!({
+            "nickname": "범위초과",
+            "daysSurvived": 5,
+            "blocksMined": 10,
+            "oresSmelted": 0,
+            "itemsCrafted": 0,
+            "deepestDepth": 257,
+            "mobsDefeated": 0,
+            "benchTier": 11,
+            "customRulesEnabled": false,
+        })),
+    )
+    .await;
+    assert_eq!(oob_status, StatusCode::BAD_REQUEST);
+
+    // 4. X-Forwarded-For rate limit enforcement per distinct client IP
+    let valid_payload = json!({
+        "nickname": "리미트테스트",
+        "daysSurvived": 2,
+        "blocksMined": 10,
+        "oresSmelted": 1,
+        "itemsCrafted": 2,
+        "deepestDepth": 5,
+        "mobsDefeated": 0,
+        "benchTier": 1,
+        "customRulesEnabled": false,
+    })
+    .to_string();
+    for attempt in 0..4 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/arcade/blockheads/scores")
+                    .header("content-type", "application/json")
+                    .header("x-forwarded-for", "203.0.113.77")
+                    .body(Body::from(valid_payload.clone()))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        if attempt < 3 {
+            assert_eq!(resp.status(), StatusCode::CREATED);
+        } else {
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+}
+
+#[tokio::test]
+async fn t5_b4_hub_ticker_localizes_blockheads_score_detail_to_korean() {
+    let repo = RankingRepository::open(DbLocation::InMemory).expect("in-memory sqlite");
+    let config = AppConfig::with_web_root(test_web_root());
+    let state = AppState::new(repo, config.score_rate_limit, config.event_rate_limit);
+    let app = build_router(state, &config);
+
+    let (status, post_body) = send_json(
+        &app,
+        Method::POST,
+        "/api/arcade/blockheads/scores",
+        Some(json!({
+            "nickname": "티커검증",
+            "daysSurvived": 7,
+            "blocksMined": 120,
+            "oresSmelted": 9,
+            "itemsCrafted": 14,
+            "deepestDepth": 34,
+            "mobsDefeated": 3,
+            "benchTier": 4,
+            "customRulesEnabled": false,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // DB/API entry.detail preserves pure-English core evaluation string.
+    assert_eq!(
+        post_body["entry"]["detail"].as_str(),
+        Some("Day 7 · Mined 120 · Smelted 9 · Depth 34m")
+    );
+
+    let (hub_status, hub_body) = send_json(&app, Method::GET, "/api/hub/summary", None).await;
+    assert_eq!(hub_status, StatusCode::OK);
+    let recent_events = hub_body["recentEvents"]
+        .as_array()
+        .expect("recentEvents array");
+    let bh_ticker = recent_events
+        .iter()
+        .filter_map(|ev| ev["message"].as_str())
+        .find(|msg| msg.contains("티커검증"))
+        .expect("Blockheads ticker entry must appear in /api/hub/summary");
+
+    assert!(
+        bh_ticker.contains("7일 생존 · 채굴 120 · 제련 9 · 최대깊이 34m"),
+        "expected Korean localized ticker detail, got: {bh_ticker}"
+    );
+    assert!(
+        !bh_ticker.contains("Day 7") && !bh_ticker.contains("Mined "),
+        "ticker must not leak raw English detail: {bh_ticker}"
+    );
+}
+

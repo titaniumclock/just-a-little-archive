@@ -7,8 +7,8 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2318181b'/%3E%3Crect x='2' y='2' width='12' height='4' fill='%234ea84f'/%3E%3Crect x='2' y='6' width='12' height='8' fill='%23765031'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/shared/styles.css" />
 </head>
-<body>
-  <div class="page-wrap page-wrap-wide">
+<body class="bh-page">
+  <div class="page-wrap page-wrap-wide bh-shell">
     <nav class="archive-nav" aria-label="아케이드 이동">
       <a class="nav-brand" href="/">just-a-little-archive</a>
       <div class="nav-links">
@@ -20,97 +20,238 @@
     </nav>
 
     <main class="game-stage" aria-label="블록헤즈 클래식 월드">
-      <header class="play-bar">
-        <h1 class="game-title">블록헤즈 클래식</h1>
-        <div class="play-bar-right">
-          <span id="bhTimeMeta" class="stage-tag">1일차 · 낮 06:30 · 온대 숲</span>
-          <span id="bhBackendBadge" class="backend-pill">WASM 로딩...</span>
+      <header class="play-bar bh-play-bar">
+        <div class="bh-title-cluster">
+          <h1 class="game-title">블록헤즈 클래식</h1>
+          <span class="bh-era-pill">v1.6.x</span>
+        </div>
+        <div class="play-bar-right bh-play-meta">
+          <span id="bhTimeMeta" data-testid="bh-time-meta" class="stage-tag">1일차 · 봄 · 낮 07:12 · 온대 숲</span>
+          <span id="bhBackendBadge" data-testid="bh-backend-badge" class="backend-pill">WASM 로딩...</span>
           <a class="jump-link" href="#rankings">랭킹</a>
         </div>
       </header>
 
-      <div class="stage-viewport">
+      <div class="stage-viewport bh-viewport">
         <div class="screen-frame screen-frame-blockheads">
           <canvas
             id="bhCanvas"
+            data-testid="bh-canvas"
             width="800"
-            height="500"
-            class="pixel-canvas"
+            height="460"
+            class="pixel-canvas bh-canvas"
             aria-label="블록헤즈 클래식 2.5D wgpu 게임 화면"
           ></canvas>
-          <div id="bhOverlayMsg" class="bh-overlay-msg">Rust WASM + wgpu 엔진 초기화 중...</div>
+          <div id="bhOverlayMsg" data-testid="bh-overlay-msg" class="bh-overlay-msg">
+            Rust WASM + wgpu 엔진 초기화 중...
+          </div>
         </div>
       </div>
 
-      <!-- 5 Classic Survival Stat Bars -->
+      <!-- Multi-Blockhead Portrait Switcher & Portal Warp -->
+      <section
+        id="bhSwitcher"
+        data-testid="bh-bh-switcher"
+        class="bh-switcher-bar"
+        aria-label="멀티 블록헤드 전환 및 소환"
+      >
+        <div id="bhPortraitList" class="bh-portrait-list">
+          <button
+            type="button"
+            data-testid="bh-bh-btn-0"
+            class="bh-portrait-btn active"
+            aria-pressed="true"
+            data-active="true"
+          >
+            <span class="bh-portrait-dot" aria-hidden="true"></span>
+            <span class="bh-portrait-label">BH 1</span>
+            <span class="bh-portrait-state">대기</span>
+          </button>
+        </div>
+        <div class="bh-roster-meta">
+          <span id="bhTcBadge" class="bh-resource-pill" title="타임 크리스탈">50 TC</span>
+          <span id="bhCoinBadge" class="bh-resource-pill" title="보유 동전">0동</span>
+          <button
+            id="bhWarpBtn"
+            data-testid="bh-warp-btn"
+            class="util-btn bh-warp-btn"
+            type="button"
+            aria-describedby="bhWarpHint"
+          >소환 (50 TC · 과일 5)</button>
+          <span id="bhWarpHint" class="sr-only">스폰 포털에서 새 블록헤드를 최대 5명까지 소환합니다.</span>
+        </div>
+      </section>
+
+      <!-- Colour-Independent Survival Stat Bars (5 Primary + Contextual Air/Fuel/Death) -->
       <section class="bh-stats-grid" aria-label="생존 상태">
-        <div class="bh-stat">
+        <div
+          id="statHealth"
+          data-testid="bh-stat-health"
+          class="bh-stat"
+          role="progressbar"
+          aria-label="체력"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="100"
+        >
           <div class="bh-stat-head"><span>체력</span><span id="valHealth">100</span></div>
           <div class="bh-bar"><div id="barHealth" class="bh-fill fill-health" style="width:100%"></div></div>
         </div>
-        <div class="bh-stat">
+        <div
+          id="statHunger"
+          data-testid="bh-stat-hunger"
+          class="bh-stat"
+          role="progressbar"
+          aria-label="허기"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="96"
+        >
           <div class="bh-stat-head"><span>허기</span><span id="valHunger">96</span></div>
           <div class="bh-bar"><div id="barHunger" class="bh-fill fill-hunger" style="width:96%"></div></div>
         </div>
-        <div class="bh-stat">
+        <div
+          id="statEnergy"
+          data-testid="bh-stat-energy"
+          class="bh-stat"
+          role="progressbar"
+          aria-label="기력"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="98"
+        >
           <div class="bh-stat-head"><span>기력</span><span id="valEnergy">98</span></div>
           <div class="bh-bar"><div id="barEnergy" class="bh-fill fill-energy" style="width:98%"></div></div>
         </div>
-        <div class="bh-stat">
+        <div
+          id="statHappiness"
+          data-testid="bh-stat-happiness"
+          class="bh-stat"
+          role="progressbar"
+          aria-label="행복"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="85"
+        >
           <div class="bh-stat-head"><span>행복</span><span id="valHappiness">85</span></div>
           <div class="bh-bar"><div id="barHappiness" class="bh-fill fill-happy" style="width:85%"></div></div>
         </div>
-        <div class="bh-stat">
-          <div class="bh-stat-head"><span>체온</span><span id="valWarmth">78</span></div>
-          <div class="bh-bar"><div id="barWarmth" class="bh-fill fill-warmth" style="width:78%"></div></div>
+        <div
+          id="statWarmth"
+          data-testid="bh-stat-warmth"
+          class="bh-stat"
+          role="progressbar"
+          aria-label="체온"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="74"
+        >
+          <div class="bh-stat-head"><span>체온</span><span id="valWarmth">74</span></div>
+          <div class="bh-bar"><div id="barWarmth" class="bh-fill fill-warmth" style="width:74%"></div></div>
+        </div>
+        <div
+          id="statAir"
+          data-testid="bh-stat-air"
+          class="bh-stat hidden"
+          role="progressbar"
+          aria-label="산소"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="100"
+        >
+          <div class="bh-stat-head"><span>산소</span><span id="valAir">100</span></div>
+          <div class="bh-bar"><div id="barAir" class="bh-fill fill-air" style="width:100%"></div></div>
+        </div>
+        <div
+          id="statFuel"
+          data-testid="bh-stat-fuel"
+          class="bh-stat hidden"
+          role="progressbar"
+          aria-label="제트팩 연료"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div class="bh-stat-head"><span>연료</span><span id="valFuel">0%</span></div>
+          <div class="bh-bar"><div id="barFuel" class="bh-fill fill-fuel" style="width:0%"></div></div>
+        </div>
+        <div
+          id="statDeath"
+          class="bh-stat hidden"
+          role="progressbar"
+          aria-label="회복 대기"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="100"
+        >
+          <div class="bh-stat-head"><span>위독</span><span id="valDeath">100</span></div>
+          <div class="bh-bar"><div id="barDeath" class="bh-fill fill-death" style="width:100%"></div></div>
         </div>
       </section>
 
       <!-- Action Mode & Classic Controls -->
       <div class="bh-toolbar">
         <div class="mode-switch" role="tablist" aria-label="탭 모드 선택">
-          <button id="bhModeAction" class="seg-btn active" type="button">행동 · 채굴</button>
-          <button id="bhModePlace" class="seg-btn" type="button">설치 모드</button>
+          <button
+            id="bhModeAction"
+            data-testid="bh-mode-action"
+            class="seg-btn active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-pressed="true"
+          >행동 · 채굴</button>
+          <button
+            id="bhModePlace"
+            data-testid="bh-mode-place"
+            class="seg-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-pressed="false"
+          >설치 모드</button>
         </div>
-        <div class="dock-utils">
-          <button id="bhSleepBtn" class="util-btn" type="button">휴식 6×</button>
-          <button id="bhClearQueueBtn" class="util-btn" type="button">큐 비우기 (0)</button>
-          <button id="bhZoomOutBtn" class="util-btn" type="button" aria-label="축소">－</button>
-          <button id="bhZoomInBtn" class="util-btn" type="button" aria-label="확대">＋</button>
-          <button id="bhSoundBtn" class="util-btn" type="button" aria-pressed="true">소리 ON</button>
-          <button id="bhNewWorldBtn" class="util-btn" type="button">새 월드</button>
+        <div class="dock-utils bh-dock-utils">
+          <button id="bhSleepBtn" data-testid="bh-sleep-btn" class="util-btn" type="button" aria-pressed="false" data-active="false">휴식 6×</button>
+          <button id="bhMeditateBtn" data-testid="bh-meditate-btn" class="util-btn" type="button" aria-pressed="false" data-active="false">명상</button>
+          <button id="bhMinimapBtn" data-testid="bh-minimap-btn" class="util-btn" type="button">미니맵</button>
+          <button id="bhClearQueueBtn" data-testid="bh-clear-queue-btn" data-queue-count="0" class="util-btn" type="button">큐 비우기 (0)</button>
+          <button id="bhZoomOutBtn" data-testid="bh-zoom-out" class="util-btn bh-icon-btn" type="button" aria-label="축소">－</button>
+          <button id="bhZoomInBtn" data-testid="bh-zoom-in" class="util-btn bh-icon-btn" type="button" aria-label="확대">＋</button>
+          <button id="bhSoundBtn" data-testid="bh-sound-btn" class="util-btn" type="button" aria-pressed="true">효과음 ON</button>
+          <button id="bhCustomRulesBtn" data-testid="bh-custom-rules-btn" class="util-btn" type="button">커스텀 룰</button>
+          <button id="bhNewWorldBtn" data-testid="bh-new-world-btn" class="util-btn" type="button">새 월드</button>
         </div>
       </div>
 
       <!-- Toast / Guide Strip -->
-      <div class="live-strip">
-        <span id="bhToast" class="latest-ticker">포털·나무·땅을 클릭/탭해 행동 큐를 쌓으세요 (WASD 직접 이동 가능)</span>
+      <div class="live-strip bh-live-strip" aria-live="polite">
+        <span id="bhToast" data-testid="bh-toast" class="latest-ticker">
+          포털·나무·지형을 클릭해 행동 큐를 쌓거나 드래그해 카메라를 이동하세요.
+        </span>
         <span id="bhScoreTag" class="stage-tag">예상 250점</span>
       </div>
 
-      <!-- Station Crafting Drawer (Portal / Workbench / Campfire / Furnace) -->
-      <section id="bhCraftDrawer" class="bh-craft-drawer hidden" aria-label="제작대">
-        <div class="block-head">
-          <h2 id="bhCraftTitle">작업대</h2>
-          <button id="bhCloseCraftBtn" class="util-btn" type="button">닫기</button>
-        </div>
-        <div id="bhRecipeList" class="bh-recipe-grid"></div>
-      </section>
+      <!-- Contextual Equipment, Jetpack & Vehicle Bar -->
+      <div id="bhGearStrip" class="bh-gear-strip hidden" aria-label="장비 및 탈것 제어">
+        <div id="bhEquipRow" class="bh-gear-group"></div>
+        <div id="bhVehicleRow" class="bh-gear-group"></div>
+      </div>
 
       <!-- Inventory / Hotbar -->
       <section class="bh-inventory-panel" aria-label="가방 및 아이템">
         <div class="bh-inv-head">
-          <span class="stage-tag" id="bhSelectedLabel">선택 아이템: 횃불 (음식은 클릭해 바로 섭취)</span>
-          <span class="stage-tag" id="bhProgressMeta">깊이 0m · 채굴 0</span>
+          <span class="stage-tag" id="bhSelectedLabel">선택 아이템: 횃불 (음식은 클릭해 섭취 · 설치 모드에서 배치)</span>
+          <span class="stage-tag" id="bhProgressMeta">깊이 0m · 채굴 0 · 제작 0 · 제련 0</span>
         </div>
-        <div id="bhInventoryList" class="bh-inv-grid"></div>
+        <div id="bhInventoryList" data-testid="bh-inventory" class="bh-inv-grid"></div>
       </section>
 
       <!-- Survival Score Registration -->
       <div class="submit-box">
         <div class="submit-head">
           <h2>생존 기록 랭킹 등록</h2>
-          <p id="bhSubmitSummary" class="submit-summary">현재 월드 생존 성과를 언제든 서버 랭킹에 등록할 수 있습니다.</p>
+          <p id="bhSubmitSummary" class="submit-summary">현재 월드 생존 성과를 서버 랭킹에 등록할 수 있습니다.</p>
         </div>
         <form id="bhSubmitForm" class="submit-form">
           <input
@@ -122,7 +263,9 @@
             required
             autocomplete="off"
           />
-          <button id="bhSubmitBtn" class="btn primary submit-btn" type="submit">현재 생존 기록 등록</button>
+          <button id="bhSubmitBtn" data-testid="bh-score-submit" class="btn primary submit-btn" type="submit">
+            현재 생존 기록 등록
+          </button>
         </form>
         <p id="bhSubmitStatus" class="submit-status"></p>
       </div>
@@ -149,6 +292,245 @@
         </table>
       </section>
     </section>
+  </div>
+
+  <!-- Floating Station Crafting & Upgrade Drawer -->
+  <section
+    id="bhCraftDrawer"
+    data-testid="bh-craft-drawer"
+    class="bh-craft-drawer bh-drawer-dock hidden"
+    aria-label="제작대"
+  >
+    <div class="block-head bh-drawer-head">
+      <div class="bh-drawer-title-wrap">
+        <h2 id="bhCraftTitle">스폰 포털</h2>
+        <span id="bhCraftLevelTag" class="stage-tag">Lv.1 / 6</span>
+        <span id="bhCraftPowerTag" class="bh-status-chip hidden">전력 연결</span>
+      </div>
+      <button id="bhCloseCraftBtn" class="util-btn" type="button">닫기</button>
+    </div>
+    <div id="bhCraftFuelRow" class="bh-drawer-subrow hidden"></div>
+    <div id="bhCraftJobRow" class="bh-drawer-subrow hidden"></div>
+    <div id="bhPortalTeleportRow" class="bh-drawer-subrow hidden"></div>
+    <div id="bhStationUpgradeRow" class="bh-drawer-subrow hidden"></div>
+    <div id="bhRecipeList" class="bh-recipe-grid"></div>
+  </section>
+
+  <!-- Circular Spherical Fog-of-War Minimap Modal -->
+  <div
+    id="bhMinimapModal"
+    data-testid="bh-minimap-modal"
+    class="bh-modal hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bhMinimapTitle"
+  >
+    <div class="bh-modal-card bh-minimap-card">
+      <div class="block-head">
+        <h2 id="bhMinimapTitle">구형 탐험 미니맵</h2>
+        <button id="bhCloseMinimapBtn" class="util-btn" type="button">닫기</button>
+      </div>
+      <div class="bh-minimap-body">
+        <canvas
+          id="bhMinimapCanvas"
+          data-testid="bh-minimap-canvas"
+          width="280"
+          height="280"
+          class="bh-minimap-canvas"
+          aria-label="구형 탐험 안개 미니맵"
+        ></canvas>
+        <p id="bhMinimapMeta" class="bh-modal-note">
+          지도를 클릭하면 해당 경도·고도로 카메라가 이동합니다.
+        </p>
+      </div>
+      <div class="bh-modal-actions">
+        <button id="bhMinimapSnapBtn" class="util-btn" type="button">활성 캐릭터로 복귀</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chest Storage Modal -->
+  <div
+    id="bhChestModal"
+    data-testid="bh-chest-modal"
+    class="bh-modal hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bhChestTitle"
+  >
+    <div class="bh-modal-card bh-wide-modal">
+      <div class="block-head">
+        <div class="bh-drawer-title-wrap">
+          <h2 id="bhChestTitle">보관 상자</h2>
+          <span id="bhChestCapTag" class="stage-tag">0 / 16</span>
+        </div>
+        <button id="bhCloseChestBtn" class="util-btn" type="button">닫기</button>
+      </div>
+      <div class="bh-chest-columns">
+        <div class="bh-chest-col">
+          <h3>상자 내부 (꺼내기)</h3>
+          <div id="bhChestSlots" class="bh-transfer-list"></div>
+        </div>
+        <div class="bh-chest-col">
+          <h3>내 가방 (보관하기)</h3>
+          <div id="bhChestInvSlots" class="bh-transfer-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trade Portal Modal -->
+  <div
+    id="bhTradeModal"
+    data-testid="bh-trade-modal"
+    class="bh-modal hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bhTradeTitle"
+  >
+    <div class="bh-modal-card bh-wide-modal">
+      <div class="block-head">
+        <div class="bh-drawer-title-wrap">
+          <h2 id="bhTradeTitle">트레이드 포털</h2>
+          <span id="bhTradeLevelTag" class="stage-tag">Lv.1 / 6</span>
+          <span id="bhTradeFreeBadge" class="bh-status-chip hidden">자유 거래 활성</span>
+        </div>
+        <button id="bhCloseTradeBtn" class="util-btn" type="button">닫기</button>
+      </div>
+      <div class="bh-trade-top">
+        <span id="bhTradeWallet" class="stage-tag">지갑: 0동</span>
+        <button id="bhTradeUpgradeBtn" class="util-btn" type="button">포털 업그레이드</button>
+      </div>
+      <div id="bhTradeExchangeRow" class="bh-exchange-row"></div>
+      <div id="bhTradeListings" class="bh-trade-list"></div>
+    </div>
+  </div>
+
+  <!-- Custom Rules Modal (v1.6.1-v1.6.3) -->
+  <div
+    id="bhCustomRulesModal"
+    data-testid="bh-custom-rules-modal"
+    class="bh-modal hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bhCustomRulesTitle"
+  >
+    <div class="bh-modal-card bh-wide-modal">
+      <div class="block-head">
+        <h2 id="bhCustomRulesTitle">커스텀 룰 설정 (v1.6.x)</h2>
+        <button id="bhCloseRulesTopBtn" class="util-btn" type="button">닫기</button>
+      </div>
+      <p class="bh-modal-note">
+        커스텀 룰을 적용하면 이 월드는 자유 플레이 전용으로 전환되며 랭킹 등록이 비활성화됩니다.
+      </p>
+      <div id="bhPresetRow" class="bh-preset-row" aria-label="프리셋 선택"></div>
+      <form id="bhCustomRulesForm" class="bh-rules-form">
+        <div class="bh-rules-toggles">
+          <label class="bh-check-row">
+            <input type="checkbox" name="custom_rules_enabled" id="ruleCustomEnabled" />
+            <span>커스텀 룰 모드 활성화 (비랭킹 전환)</span>
+          </label>
+          <label class="bh-check-row">
+            <input type="checkbox" name="peaceful_creatures" id="rulePeaceful" />
+            <span>평화로운 생물 (적대 생물 선공 없음)</span>
+          </label>
+          <label class="bh-check-row">
+            <input type="checkbox" name="free_trade" id="ruleFreeTrade" />
+            <span>자유 거래 (트레이드 포털 구매 무료)</span>
+          </label>
+        </div>
+        <div class="bh-rules-grid">
+          <label class="bh-field">
+            <span>월드 크기 (변경 시 새 월드 생성)</span>
+            <select name="world_size" id="ruleWorldSize"></select>
+          </label>
+          <label class="bh-field">
+            <span>강수량</span>
+            <select name="rainfall" id="ruleRainfall"></select>
+          </label>
+          <label class="bh-field">
+            <span>기온</span>
+            <select name="temperature" id="ruleTemperature"></select>
+          </label>
+          <label class="bh-field">
+            <span>바다 깊이</span>
+            <select name="oceans" id="ruleOceans"></select>
+          </label>
+          <label class="bh-field">
+            <span>식물 밀도</span>
+            <select name="plants" id="rulePlants"></select>
+          </label>
+          <label class="bh-field">
+            <span>나무 밀도</span>
+            <select name="trees" id="ruleTrees"></select>
+          </label>
+          <label class="bh-field">
+            <span>동굴 밀도</span>
+            <select name="caves" id="ruleCaves"></select>
+          </label>
+          <label class="bh-field">
+            <span>하늘 부유섬</span>
+            <select name="sky_islands" id="ruleSkyIslands"></select>
+          </label>
+          <label class="bh-field">
+            <span>보물 상자</span>
+            <select name="treasure" id="ruleTreasure"></select>
+          </label>
+          <label class="bh-field">
+            <span>체력 규칙</span>
+            <select name="health_mode" id="ruleHealthMode"></select>
+          </label>
+          <label class="bh-field">
+            <span>허기 소모</span>
+            <select name="hunger_mode" id="ruleHungerMode"></select>
+          </label>
+          <label class="bh-field">
+            <span>행복 소모</span>
+            <select name="happiness_mode" id="ruleHappinessMode"></select>
+          </label>
+          <label class="bh-field">
+            <span>기력 소모</span>
+            <select name="energy_mode" id="ruleEnergyMode"></select>
+          </label>
+          <label class="bh-field">
+            <span>기온 영향</span>
+            <select name="environment_mode" id="ruleEnvironmentMode"></select>
+          </label>
+          <label class="bh-field">
+            <span>시간 흐름 배속</span>
+            <select name="time_speed" id="ruleTimeSpeed"></select>
+          </label>
+        </div>
+        <div class="bh-modal-actions">
+          <button id="bhCancelRulesBtn" data-testid="bh-cancel-rules-btn" class="util-btn" type="button">취소</button>
+          <button id="bhApplyRulesBtn" class="btn primary bh-modal-submit" type="submit">규칙 적용</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmed Destructive New World Reset Dialog -->
+  <div
+    id="bhResetModal"
+    class="bh-modal hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bhResetTitle"
+  >
+    <div class="bh-modal-card bh-confirm-card">
+      <div class="block-head">
+        <h2 id="bhResetTitle">새 월드를 생성할까요?</h2>
+      </div>
+      <p class="bh-modal-note">
+        현재 진행 중인 월드와 인벤토리, 건축물이 초기화되고 1일차 표준 클래식 월드로 새로 시작합니다.
+      </p>
+      <div class="bh-modal-actions">
+        <button id="bhCancelResetBtn" data-testid="bh-cancel-reset-btn" class="util-btn" type="button">취소</button>
+        <button id="bhConfirmResetBtn" data-testid="bh-confirm-reset-btn" class="btn primary bh-modal-submit" type="button">
+          새 월드 생성 확인
+        </button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="/games/blockheads/blockheads.js"></script>
